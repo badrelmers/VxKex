@@ -228,6 +228,7 @@
     <ClInclude Include="kxdxp.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="d3d11interop.c" />
     <ClCompile Include="d3d11on12.c" />
     <ClCompile Include="dcomp.c" />
     <ClCompile Include="dllmain.c" />

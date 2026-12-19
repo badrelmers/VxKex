@@ -393,6 +393,171 @@ HRESULT WrapDXGIAdapter(
 	OUT	PPKXDX_DXGI_PROXY_ADAPTER	ProxyAdapter);
 
 //
+// d3d11interop.c
+//
+// Minimal WinRT type declarations. The Windows 7 SDK predates WinRT, so
+// HSTRING and IInspectable do not exist in its headers. As far as we are
+// concerned they are opaque pointer types.
+
+#ifndef _WINSTRING_H_
+typedef struct HSTRING__ *HSTRING;
+#endif
+
+typedef struct IInspectable IInspectable;
+
+//
+// Windows.Graphics.DirectX.Direct3D11.Direct3DMultisampleDescription and
+// Direct3DSurfaceDescription. These are plain inline structures. Note that
+// the WinRT DirectXPixelFormat enum uses numeric values identical to
+// DXGI_FORMAT, so the Format field is simply the DXGI_FORMAT value
+// reinterpreted as DirectXPixelFormat.
+//
+
+typedef struct _DIRECT3D_MULTISAMPLE_DESCRIPTION {
+	LONG									Count;
+	LONG									Quality;
+} TYPEDEF_TYPE_NAME(DIRECT3D_MULTISAMPLE_DESCRIPTION);
+
+typedef struct _DIRECT3D_SURFACE_DESCRIPTION {
+	LONG									Width;
+	LONG									Height;
+	LONG									Format;				// DirectXPixelFormat == DXGI_FORMAT
+	DIRECT3D_MULTISAMPLE_DESCRIPTION	Multisample;
+} TYPEDEF_TYPE_NAME(DIRECT3D_SURFACE_DESCRIPTION);
+
+//
+// The WinRT D3D11 interop object. It wraps a COM object (an IDXGIDevice or
+// an IDXGISurface) and presents it as a Windows.Graphics.DirectX.
+// Direct3D11.IDirect3DDevice or IDirect3DSurface. Those interfaces derive
+// from IInspectable and add exactly one method each - IDirect3DDevice adds
+// Trim() and IDirect3DSurface adds the Description property - at vtbl slot
+// 6.
+//
+// The interop object also implements Direct3D11.IDirect3DDxgiInterfaceAccess,
+// which is how callers retrieve the original COM interface. Since
+// IDirect3DDxgiInterfaceAccess derives from IUnknown rather than
+// IInspectable, its GetInterface method occupies vtbl slot 3, which is
+// incompatible with the IInspectable GetIids slot layout. The interop
+// object therefore exposes it through a separate sub-object (the
+// AccessObject member below) with its own vtbl; QueryInterface for
+// IID_IDirect3DDxgiInterfaceAccess returns the address of that sub-object,
+// as per standard COM multiple-interface rules.
+//
+
+typedef struct _KXDX_D3D11_INTEROP_OBJECT *PKXDX_D3D11_INTEROP_OBJECT;
+typedef struct _KXDX_D3D11_INTEROP_ACCESS *PKXDX_D3D11_INTEROP_ACCESS;
+
+typedef struct {
+	//
+	// IUnknown
+	//
+
+	HRESULT (STDMETHODCALLTYPE *QueryInterface)(
+		IN	PKXDX_D3D11_INTEROP_OBJECT	This,
+		IN	REFIID						RefIID,
+		OUT	PPVOID						Object);
+
+	ULONG (STDMETHODCALLTYPE *AddRef)(
+		IN	PKXDX_D3D11_INTEROP_OBJECT	This);
+
+	ULONG (STDMETHODCALLTYPE *Release)(
+		IN	PKXDX_D3D11_INTEROP_OBJECT	This);
+
+	//
+	// IInspectable
+	//
+
+	HRESULT (STDMETHODCALLTYPE *GetIids)(
+		IN	PKXDX_D3D11_INTEROP_OBJECT	This,
+		OUT	PULONG						NumberOfIids,
+		OUT	IID						**Iids);
+
+	HRESULT (STDMETHODCALLTYPE *GetRuntimeClassName)(
+		IN	PKXDX_D3D11_INTEROP_OBJECT	This,
+		OUT	HSTRING						*ClassName);
+
+	HRESULT (STDMETHODCALLTYPE *GetTrustLevel)(
+		IN	PKXDX_D3D11_INTEROP_OBJECT	This,
+		OUT	PULONG						TrustLevel);
+
+	//
+	// Slot 6: the single method which the WinRT interface this object
+	// claims to implement adds after IInspectable - either
+	// IDirect3DDevice::Trim(This) or IDirect3DSurface::get_Description(This,
+	// Description). The slot is declared with get_Description's signature
+	// because it is the wider of the two; the Trim implementation ignores
+	// its second parameter. This is safe because VxKex is x64-only, so a
+	// Trim caller which passes only (This) merely leaves the second
+	// argument register unused.
+	//
+
+	HRESULT (STDMETHODCALLTYPE *WinRTMethod)(
+		IN	PKXDX_D3D11_INTEROP_OBJECT	This,
+		OUT	PDIRECT3D_SURFACE_DESCRIPTION	Description);
+} TYPEDEF_TYPE_NAME(KXDX_D3D11_INTEROP_OBJECT_VTBL);
+
+typedef struct {
+	//
+	// IUnknown
+	//
+
+	HRESULT (STDMETHODCALLTYPE *QueryInterface)(
+		IN	PKXDX_D3D11_INTEROP_ACCESS	This,
+		IN	REFIID						RefIID,
+		OUT	PPVOID						Object);
+
+	ULONG (STDMETHODCALLTYPE *AddRef)(
+		IN	PKXDX_D3D11_INTEROP_ACCESS	This);
+
+	ULONG (STDMETHODCALLTYPE *Release)(
+		IN	PKXDX_D3D11_INTEROP_ACCESS	This);
+
+	//
+	// IDirect3DDxgiInterfaceAccess
+	//
+
+	HRESULT (STDMETHODCALLTYPE *GetInterface)(
+		IN	PKXDX_D3D11_INTEROP_ACCESS	This,
+		IN	REFIID						RefIID,
+		OUT	PPVOID						Object);
+} TYPEDEF_TYPE_NAME(KXDX_D3D11_INTEROP_ACCESS_VTBL);
+
+//
+// The IDirect3DDxgiInterfaceAccess sub-object. This structure is embedded
+// by value in the interop object; the sub-object's methods use
+// CONTAINING_RECORD to reach the enclosing object.
+//
+
+typedef struct _KXDX_D3D11_INTEROP_ACCESS {
+	PCKXDX_D3D11_INTEROP_ACCESS_VTBL	lpVtbl;
+} TYPEDEF_TYPE_NAME(KXDX_D3D11_INTEROP_ACCESS);
+
+typedef struct _KXDX_D3D11_INTEROP_OBJECT {
+	//
+	// The main (WinRT) view. lpVtbl points to either the device vtbl or
+	// the surface vtbl, chosen when the object is created.
+	//
+
+	PCKXDX_D3D11_INTEROP_OBJECT_VTBL	lpVtbl;
+
+	// The COM object wrapped by this interop object.
+	IUnknown									*InnerObject;
+
+	// Either &IID_IDirect3DDevice or &IID_IDirect3DSurface.
+	CONST IID									*WinRTIID;
+
+	LONG										RefCount;
+
+	//
+	// The IDirect3DDxgiInterfaceAccess sub-object.
+	//
+
+	KXDX_D3D11_INTEROP_ACCESS			AccessObject;
+} TYPEDEF_TYPE_NAME(KXDX_D3D11_INTEROP_OBJECT);
+
+
+
+//
 // rptnoint.c
 //
 

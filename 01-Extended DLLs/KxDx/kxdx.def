@@ -10,6 +10,10 @@ EXPORTS
 
 	;; dx11.c
 	D3D11CreateDevice = Ext_D3D11CreateDevice
+
+	;; d3d11interop.c
+	CreateDirect3D11DeviceFromDXGIDevice
+	CreateDirect3D11SurfaceFromDXGISurface
 	
 	;; dx12stub.c
 	;; These must be exported with ordinal. A lot of programs import by ordinal

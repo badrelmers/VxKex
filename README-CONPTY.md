@@ -1,9 +1,12 @@
-# ConPTY (Pseudo Console) support for VxKex
+# ConPTY (Pseudo Console) + WinRT D3D11 interop support for VxKex
 
 This document describes a full, native-Windows implementation of the Windows 10
-ConPTY API set for VxKex / Windows 7, integrated directly into the VxKex source
-tree. It makes terminal hosts such as **Zed**, VS Code's integrated terminal,
-and other `CreatePseudoConsole` consumers work on Windows 7.
+ConPTY API set for VxKex / Windows 7, plus the Windows 8 d3d11.dll WinRT
+interop exports (`CreateDirect3D11DeviceFromDXGIDevice` and
+`CreateDirect3D11SurfaceFromDXGISurface`) added to KxDx. Both changes are
+integrated directly into the VxKex source tree. Together they make terminal
+hosts such as **Zed**, VS Code's integrated terminal, and other
+`CreatePseudoConsole` consumers start and work on Windows 7.
 
 ```
 Windows API                Status before      Status after
@@ -14,6 +17,10 @@ ClosePseudoConsole         E_NOTIMPL stub      Fully implemented
 PROC_THREAD_ATTRIBUTE_     silently dropped    Interposed and honored
 PSEUDOCONSOLE              by UpdateProc-       (shadow attribute table +
                            ThreadAttribute      console attach at spawn)
+CreateDirect3D11Device-    missing export      Fully implemented
+FromDXGIDevice              in kxdx.dll         (real interop object)
+CreateDirect3D11Surface-    missing export      Fully implemented
+FromDXGISurface              in kxdx.dll         (real interop object)
 ```
 
 ## 1. Why this design (research summary)
@@ -126,8 +133,9 @@ New files:
 | `00-Common Headers/KexConPTY.h` | Shared protocol: control-pipe messages, agent command line, constants. Included by KxBase and the agent. |
 | `01-Extended DLLs/KxBase/conpty.c` | The API itself: pseudo console object, agent spawn, `Ext_CreateProcessA/W` interception + console attach dance, shadow attribute table. |
 | `KexConPTY/` | The agent executable: `agent.c` (entry, console setup, control thread), `vtinput.c` (VT input → INPUT_RECORDs), `vtoutput.c` (screen buffer → VT output renderer), `conptyag.h`, `KexConPTY.vcxproj` (+filters), `KexConPTY.rc`, `buildcfg.h`. |
+| `01-Extended DLLs/KxDx/d3d11interop.c` | The two Windows 8 WinRT interop exports of d3d11.dll and the interop COM object behind them (see section 10). |
 
-Modified files:
+Modified files (ConPTY):
 
 | File | Change |
 |---|---|
@@ -146,6 +154,16 @@ Modified files:
 | `VxKexLdr/*` (resource.h, .rc, gui.c) | Same checkbox in the loader's "More options" dialog (dialog + window height adjusted). |
 | `VxKex.sln` | The KexConPTY project is registered under "VxKex Components". |
 
+Modified files (KxDx interop, see section 10):
+
+| File | Change |
+|---|---|
+| `00-Common Headers/KxDx.h` | Declares `IID_IDirect3DDevice`, `IID_IDirect3DSurface`, `IID_IDirect3DDxgiInterfaceAccess`, `IID_IInspectable` (none exist in the Win7 SDK). |
+| `01-Extended DLLs/KxDx/iid.c` | Provides the GUID storage for the new IIDs. |
+| `01-Extended DLLs/KxDx/kxdxp.h` | The `KXDX_D3D11_INTEROP_OBJECT` COM object type + vtbl, minimal `HSTRING` / `IInspectable` declarations. |
+| `01-Extended DLLs/KxDx/kxdx.def` | Exports `CreateDirect3D11DeviceFromDXGIDevice` and `CreateDirect3D11SurfaceFromDXGISurface`. |
+| `01-Extended DLLs/KxDx/KxDx.vcxproj` (+filters) | Added `d3d11interop.c`. |
+
 ## 4. Building
 
 Requirements are the same as VxKex itself: Visual Studio 2010 (the
@@ -160,6 +178,11 @@ VxKex repository layout.
 `KexConPTY.vcxproj` is a console-subsystem, CRT-free, custom-entry
 (`EntryPoint`) executable, exactly like the other VxKex components. It links
 against nothing but kernel32.
+
+The KxDx changes build as part of the ordinary `KxDx` project (a normal DLL
+build - no special steps). If you have already built the ConPTY patch and
+only need the d3d11 interop fix, it is enough to build the **KxDx** project
+and replace `kxdx.dll` in the VxKex install directory.
 
 **Packaging/installation:** during release assembly, `KexConPTY.exe` must be
 placed in the same folder the other native core files go into (the `Core64`
@@ -313,3 +336,95 @@ buffer → scraper → terminal VT.
 - Per-app isolation: everything is scoped by the existing VxKex per-program
   IFEO configuration; the `KEX_DISABLECONPTY` value participates in
   propagation and preserved configuration like every other option.
+- "The procedure entry point ... could not be located in the dynamic
+  link library kxdx": the pre-fix kxdx.dll is still installed - rebuild
+  and replace kxdx.dll (see section 10).
+
+## 10. KxDx: WinRT D3D11 interop exports (Zed load-time fix)
+
+### The error
+
+Running Zed (or another Win10-era application that links the Rust `windows`
+crate with Direct3D 11 bindings) under VxKex aborted at process start with:
+
+```
+The procedure entry point CreateDirect3D11DeviceFromDXGIDevice could not be
+located in the dynamic link library kxdx.
+```
+
+### Root cause
+
+VxKex's DLL rewrite (KexDll/redirects.h) rewrites the whole import name
+`d3d11.dll` -> `kxdx.dll` for application images. KxDx then has to provide
+the complete d3d11.dll export surface: it forwards everything that exists in
+the Windows 7 d3d11.dll via linker forwarders (forwards.c) and implements or
+stubs the newer exports itself. `CreateDirect3D11DeviceFromDXGIDevice` and
+`CreateDirect3D11SurfaceFromDXGISurface` were introduced in Windows 8, so
+they could neither be forwarded (not in Win7's d3d11.dll) nor were they
+implemented in KxDx. An application importing either one could not even load.
+
+### Implementation
+
+`01-Extended DLLs/KxDx/d3d11interop.c` implements both exports exactly as
+Windows 8+ d3d11.dll does semantically: each function wraps the caller's
+`IDXGIDevice` / `IDXGISurface` in a WinRT interop object implementing
+`Windows.Graphics.DirectX.Direct3D11.IDirect3DDevice` /
+`IDirect3DSurface`. Both interfaces derive from `IInspectable` and add
+exactly one method (`Trim` and the `Description` property respectively),
+which the interop object also implements (Trim as a safe no-op; Description
+via the wrapped surface's `GetDesc`, since the WinRT `DirectXPixelFormat`
+enum uses the same numeric values as `DXGI_FORMAT`). The interop object:
+
+- answers `QueryInterface` for `IUnknown`, `IInspectable` and the WinRT
+  interface (`{a37624ab-8d5f-4650-9d3e-9eae3d9bc670}` /
+  `{0bf4a146-13c1-4694-bee3-7abf15eaf586}`, both verified against the IIDs
+  the Rust `windows` crate compiles into real callers) with its main view,
+- answers `QueryInterface` for `IDirect3DDxgiInterfaceAccess`
+  (`{a9b3d012-3df2-4ee3-b8d1-8695f457d3c1}`) with a **separate
+  sub-object** with its own vtbl: that interface derives from `IUnknown`,
+  so its `GetInterface` sits at vtbl slot 3, which is incompatible with
+  `IInspectable`'s `GetIids` at the same slot. A single vtbl cannot serve
+  both layouts, so the object exposes two views, as standard COM
+  multiple-interface objects do; the sub-object's methods share the outer
+  object's reference count and delegate `QueryInterface` appropriately,
+- forwards every other `QueryInterface` to the wrapped COM object - so
+  `IUnknown::QueryInterface(IID_IDXGIDevice)` unwraps the original device,
+  exactly like the real interop objects,
+- implements `IDirect3DDxgiInterfaceAccess::GetInterface`, the documented
+  way to retrieve the original COM interface back,
+- implements `IInspectable::GetIids` (returns the WinRT IID and the access
+  IID, in CoTaskMemAlloc memory per the WinRT contract - KxDx therefore
+  links `ole32.lib`, see the added pragma in `KxDx/buildcfg.h`) and
+  `GetTrustLevel` (BaseTrust); `GetRuntimeClassName` returns `E_NOTIMPL`
+  because Windows 7 has no HSTRING infrastructure and KxDx does not depend
+  on KxCom - no caller is known to use it on an interop object.
+
+This makes the interop fully round-trippable (wrap -> QI -> unwrap) without
+any WinRT runtime being present.
+
+### Windows 7.1 SDK note (VS2010 build)
+
+The Win7.1 SDK's `guiddef.h` defines `REFIID` as `const IID * __MIDL_CONST`,
+where `__MIDL_CONST` expands to `const` - i.e. `REFIID` is a **const
+pointer**, unlike the modern SDK's `const IID *`. A struct member declared
+as `REFIID` therefore cannot be assigned at runtime (MSVC error C2166,
+"l-value specifies const object"); the interop object's `WinRTIID` member
+is declared as `CONST IID *` for exactly this reason.
+
+### What this does and does not enable
+
+- Import resolution: the process starts. This was the load-time blocker.
+- The interop objects themselves are real and usable.
+- The WinRT features that *consume* IDirect3DDevice (Windows.Graphics.
+  Capture, i.e. Zed's screen sharing) still require the Windows 10 runtime
+  classes (`RoGetActivationFactory` on `Windows.Graphics.Capture.*`), which
+  do not exist on Windows 7 - those features fail gracefully at call time,
+  not at load time.
+
+### Rebuilding only this fix
+
+Build the `KxDx` project and replace `kxdx.dll` in the VxKex install
+directory (the directory containing KxBase.dll / kxdx.dll, e.g.
+`C:\Program Files\VxKex`). No registry or configuration change is needed;
+the new exports participate in the existing `d3d11.dll` -> `kxdx.dll`
+rewrite automatically.

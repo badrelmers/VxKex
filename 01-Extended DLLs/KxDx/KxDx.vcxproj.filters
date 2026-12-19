@@ -65,6 +65,9 @@
     <ClCompile Include="dcomp.c">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="d3d11interop.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <None Include="kxdx.def">
