@@ -279,6 +279,34 @@ TryAgain:
 			if (LastError == ERROR_NOT_SUPPORTED) {
 				switch (Attribute) {
 				case PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE:
+					//
+					// If ConPTY support is enabled, record the pseudo console
+					// handle in the shadow attribute table so that
+					// Ext_CreateProcessA/W (conpty.c) can attach the client
+					// process to the agent's console when it is created.
+					//
+
+					if (ConptyIsEnabled() && AttributeList != NULL &&
+						Value != NULL && Size >= sizeof(PVOID)) {
+
+						HPCON PseudoConsole;
+
+						PseudoConsole = *(HPCON *) Value;
+
+						if (ConptyIsValidPseudoConsole(PseudoConsole)) {
+							ConptyRegisterPseudoConsoleAttribute(
+								AttributeList,
+								PseudoConsole);
+
+							KexLogDebugEvent(
+								L"PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE specified. "
+								L"Pseudo console: %p",
+								PseudoConsole);
+
+							return TRUE;
+						}
+					}
+
 					KexLogDebugEvent(L"PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE specified. Ignoring.");
 					return TRUE;
 				case PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY:

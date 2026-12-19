@@ -24,6 +24,7 @@
 //     vxiiduu              10-Feb-2024  Rename to KXBASE (from kernel33).
 //     vxiiduu              27-Jun-2026  CPIW patch moved to KexDll.
 //     vxiiduu              24-Sep-2026  Console ANSI support enabled by default now.
+//     vxiiduu              12-Dec-2026  Initialize ConPTY support (conpty.c).
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -70,6 +71,12 @@ BOOL WINAPI DllMain(
 
 		KexData->BaseNamedObjects = BaseGetNamedObjectDirectory();
 		KexData->UntrustedNamedObjects = BaseGetUntrustedNamedObjectDirectory();
+
+		//
+		// Initialize the ConPTY (pseudo console) support.
+		//
+
+		ConptyInitialize();
 
 		//
 		// Enable console ANSI support by default.

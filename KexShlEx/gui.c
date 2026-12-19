@@ -142,6 +142,11 @@ INT_PTR CALLBACK DialogProc(
 				Window,
 				IDDISABLECONENHANCE,
 				!!ProgramConfiguration.IfeoParameters.DisableConsoleEnhancements);
+
+			CheckDlgButton(
+				Window,
+				IDDISABLECONPTY,
+				!!ProgramConfiguration.IfeoParameters.DisableConPTY);
 		}
 
 		//
@@ -170,6 +175,12 @@ INT_PTR CALLBACK DialogProc(
 			L"By default, VxKex enables ANSI escape sequence support for console applications. "
 			L"If you would like to use third-party console windows instead, you may disable this "
 			L"support."));
+
+		ToolTip(Window, IDDISABLECONPTY, _(
+			L"By default, VxKex provides a ConPTY (pseudo console) implementation so that "
+			L"applications with integrated terminals (Zed, VS Code, Windows Terminal) work "
+			L"correctly. If you would like to use a third-party pseudo console instead, you "
+			L"may disable this support."));
 
 		SetFocus(GetDlgItem(Window, IDUSEVXKEX));
 		return FALSE;
@@ -252,6 +263,9 @@ INT_PTR CALLBACK DialogProc(
 
 		ProgramConfiguration.IfeoParameters.DisableConsoleEnhancements =
 			IsDlgButtonChecked(Window, IDDISABLECONENHANCE);
+
+		ProgramConfiguration.IfeoParameters.DisableConPTY =
+			IsDlgButtonChecked(Window, IDDISABLECONPTY);
 
 		//
 		// All the configuration is inside the ProgramConfiguration structure.

@@ -53,6 +53,8 @@ STATIC INT_PTR CALLBACK MoreOptionsDlgProc(
 			KexData->IfeoParameters.DisableAppSpecific = !!Button_GetCheck(ControlWindow);
 		} else if (ControlId == IDC_DISABLEASH) {
 			KexData->IfeoParameters.DisableAppSpecific = !!Button_GetCheck(ControlWindow);
+		} else if (ControlId == IDC_DISABLECONPTY) {
+			KexData->IfeoParameters.DisableConPTY = !!Button_GetCheck(ControlWindow);
 		} else if (ControlId == IDC_DISABLECONENHANCE) {
 			KexData->IfeoParameters.DisableConsoleEnhancements = !!Button_GetCheck(ControlWindow);
 		} else {
@@ -179,7 +181,7 @@ INT_PTR CALLBACK VklDialogProc(
 				GetWindowRect(Window, &WindowRect);
 				WindowWidth = WindowRect.right - WindowRect.left;
 				CollapsedWindowHeight = WindowRect.bottom - WindowRect.top;
-				ExpandedWindowHeight = CollapsedWindowHeight + DpiScaleY(111);
+				ExpandedWindowHeight = CollapsedWindowHeight + DpiScaleY(131);
 			}
 
 			//

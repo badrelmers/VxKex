@@ -16,6 +16,7 @@
 //
 //     vxiiduu              07-Nov-2022  Initial creation.
 //     vxiiduu              04-May-2026  Add BaseIsConsoleAnsiSupportEnabled
+//     vxiiduu              12-Dec-2026  Add ConPTY declarations.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -181,6 +182,23 @@ BOOLEAN IsConsoleOutputHandle(
 
 BOOLEAN IsConsoleInputHandle(
 	IN	HANDLE	Handle);
+
+//
+// conpty.c
+//
+
+VOID ConptyInitialize(
+	VOID);
+
+BOOLEAN ConptyIsEnabled(
+	VOID);
+
+BOOLEAN ConptyIsValidPseudoConsole(
+	IN	HPCON	PseudoConsole);
+
+VOID ConptyRegisterPseudoConsoleAttribute(
+	IN	PPROC_THREAD_ATTRIBUTE_LIST	AttributeList,
+	IN	HPCON						PseudoConsole);
 
 //
 // dllpath.c

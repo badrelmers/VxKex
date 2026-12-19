@@ -215,8 +215,8 @@ VOID KexCfgHandleCommandLine(
 	}
 
 	//
-	// Handle the /ENABLE, /DISABLEFORCHILD, /DISABLEAPPSPECIFIC, and
-	// /DISABLECONENHANCE boolean parameters.
+	// Handle the /ENABLE, /DISABLEFORCHILD, /DISABLEAPPSPECIFIC,
+	// /DISABLECONENHANCE, and /DISABLECONPTY boolean parameters.
 	//
 
 	Parameter = StringFindI(CommandLine, L"/ENABLE:");
@@ -246,6 +246,14 @@ VOID KexCfgHandleCommandLine(
 		Parameter += StringLiteralLength(L"/DISABLECONENHANCE:");
 
 		Configuration.IfeoParameters.DisableConsoleEnhancements =
+			KexCfgParseBooleanParameter(Parameter);
+	}
+
+	Parameter = StringFindI(CommandLine, L"/DISABLECONPTY:");
+	if (Parameter) {
+		Parameter += StringLiteralLength(L"/DISABLECONPTY:");
+
+		Configuration.IfeoParameters.DisableConPTY =
 			KexCfgParseBooleanParameter(Parameter);
 	}
 

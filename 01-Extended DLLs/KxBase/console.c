@@ -32,6 +32,8 @@
 //     vxiiduu              04-May-2026  Add initial ANSI escape sequence support.
 //     vxiiduu              22-May-2026  Add the ability to disable ANSI escape
 //                                       sequence support through IFEO option.
+//     vxiiduu              12-Dec-2026  Remove the E_NOTIMPL ConPTY stubs;
+//                                       ConPTY is now implemented in conpty.c.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -294,28 +296,9 @@ KXBASEAPI ULONG WINAPI Ext_GetConsoleOriginalTitleW(
 	return ReturnLength;
 }
 
-KXBASEAPI HRESULT WINAPI CreatePseudoConsole(
-	IN	COORD	Size,
-	IN	HANDLE	InputHandle,
-	IN	HANDLE	OutputHandle,
-	IN	ULONG	Flags,
-	OUT	PHPCON	PseudoConsole)
-{
-	KexLogUnimplementedFunctionEvent();
-	return E_NOTIMPL;
-}
-
-KXBASEAPI HRESULT WINAPI ResizePseudoConsole(
-	IN	HPCON	PseudoConsole,
-	IN	COORD	Size)
-{
-	KexLogUnimplementedFunctionEvent();
-	return E_NOTIMPL;
-}
-
-KXBASEAPI VOID WINAPI ClosePseudoConsole(
-	IN	HPCON	PseudoConsole)
-{
-	KexLogUnimplementedFunctionEvent();
-	return;
-}
+//
+// CreatePseudoConsole, ResizePseudoConsole and ClosePseudoConsole used to
+// be E_NOTIMPL stubs in this file. They are now fully implemented in
+// conpty.c, which provides a Win7-compatible ConPTY built on top of a
+// windowless console owned by the KexConPTY.exe agent process.
+//

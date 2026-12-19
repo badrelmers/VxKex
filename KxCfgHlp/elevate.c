@@ -369,13 +369,15 @@ BOOLEAN KxCfgpAssembleKexCfgCommandLine(
 		Buffer,
 		BufferCch,
 		L"/EXE:\"%s\" /ENABLE:%lu /DISABLEFORCHILD:%lu "
-		L"/DISABLEAPPSPECIFIC:%lu /DISABLECONENHANCE:%lu /WINVERSPOOF:%lu "
+		L"/DISABLEAPPSPECIFIC:%lu /DISABLECONENHANCE:%lu /DISABLECONPTY:%lu "
+		L"/WINVERSPOOF:%lu "
 		L"/STRONGSPOOF:%08x /TLSFORCEENABLE:%08x /TLSFORCEDISABLE:%08x",
 		ExeFullPath,
 		Configuration->Enabled,
 		Configuration->IfeoParameters.DisableForChild,
 		Configuration->IfeoParameters.DisableAppSpecific,
 		Configuration->IfeoParameters.DisableConsoleEnhancements,
+		Configuration->IfeoParameters.DisableConPTY,
 		Configuration->IfeoParameters.WinVerSpoof,
 		Configuration->IfeoParameters.StrongVersionSpoof,
 		Configuration->IfeoParameters.TlsForceEnabledProtocols,

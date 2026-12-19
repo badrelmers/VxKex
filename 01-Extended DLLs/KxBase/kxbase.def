@@ -105,6 +105,8 @@ EXPORTS
 	GetProcessMitigationPolicy
 	IsProcessInJob						= Ext_IsProcessInJob
 	UpdateProcThreadAttribute			= Ext_UpdateProcThreadAttribute
+	CreateProcessA							= Ext_CreateProcessA
+	CreateProcessW							= Ext_CreateProcessW
 	IsProcessCritical
 	SetProcessValidCallTargets
 

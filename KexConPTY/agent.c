@@ -1,0 +1,577 @@
+///////////////////////////////////////////////////////////////////////////////
+//
+// Module Name:
+//
+//     agent.c
+//
+// Abstract:
+//
+//     Main file of the ConPTY agent, KexConPTY.exe.
+//
+//     The agent owns a windowless Windows console (created for it by
+//     CreatePseudoConsole in KxBase with the CREATE_NO_WINDOW flag). The
+//     client program is attached to this same console. This process:
+//
+//       - reads VT input bytes from stdin (the terminal's hInput pipe),
+//         translates them to console INPUT_RECORDs and injects them with
+//         WriteConsoleInput (vtinput.c);
+//       - polls the console screen buffer, translates the result to VT
+//         output, and writes it to stdout (the terminal's hOutput pipe)
+//         (vtoutput.c);
+//       - reads control messages (resize, close) from the inherited control
+//         pipe.
+//
+//     Command line:
+//
+//       KexConPTY.exe --width W --height H --control 0x... --readyevent 0x...
+//                      [--inheritcursor]
+//
+//     The control pipe and ready event handles are inherited from the
+//     terminal process; inherited handles have the same handle value in
+//     this process as in the parent, so the values can simply be passed on
+//     the command line (the same technique winconpty.dll uses to pass the
+//     signal pipe to conhost.exe).
+//
+// Author:
+//
+//     vxiiduu (12-Dec-2026)
+//
+// Environment:
+//
+//     Win32. Console subsystem. No CRT - uses only the Win32 API.
+//
+// Revision History:
+//
+//     vxiiduu              12-Dec-2026  Initial creation.
+//
+///////////////////////////////////////////////////////////////////////////////
+
+#include "conptyag.h"
+
+CONPTY_AGENT_STATE ConPtyAgentState;
+
+STATIC BOOLEAN ConPtyStringEquals(
+	IN	PCWSTR	String1,
+	IN	PCWSTR	String2)
+{
+	if (String1 == NULL || String2 == NULL) {
+		return String1 == String2;
+	}
+
+	while (*String1 != L'\0' && *String2 != L'\0') {
+		if (*String1 != *String2) {
+			return FALSE;
+		}
+
+		++String1;
+		++String2;
+	}
+
+	return *String1 == *String2;
+}
+
+//
+// Parse an unsigned decimal or hexadecimal (0x-prefixed) number.
+//
+
+STATIC BOOLEAN ConPtyParseNumber(
+	IN	PCWSTR	Text,
+	OUT	PULONG	Value)
+{
+	ULONG Accumulator;
+	ULONG Base;
+	WCHAR Char;
+
+	if (Text == NULL || *Text == L'\0') {
+		return FALSE;
+	}
+
+	Accumulator = 0;
+
+	if (Text[0] == L'0' && (Text[1] == L'x' || Text[1] == L'X')) {
+		Base = 16;
+		Text += 2;
+
+		if (*Text == L'\0') {
+			return FALSE;
+		}
+	} else {
+		Base = 10;
+	}
+
+	while ((Char = *Text++) != L'\0') {
+		ULONG Digit;
+
+		if (Char >= L'0' && Char <= L'9') {
+			Digit = (ULONG) (Char - L'0');
+		} else if (Base == 16 && Char >= L'a' && Char <= L'f') {
+			Digit = (ULONG) (Char - L'a') + 10;
+		} else if (Base == 16 && Char >= L'A' && Char <= L'F') {
+			Digit = (ULONG) (Char - L'A') + 10;
+		} else {
+			return FALSE;
+		}
+
+		Accumulator = Accumulator * Base + Digit;
+	}
+
+	*Value = Accumulator;
+	return TRUE;
+}
+
+//
+// Tokenize the command line in place, respecting double quotes. Returns the
+// number of arguments written into ArgumentArray.
+//
+
+#define CONPTY_MAX_ARGUMENTS 16
+
+STATIC ULONG ConPtyTokenizeCommandLine(
+	IN OUT	PWSTR	CommandLine,
+	OUT	PWSTR	ArgumentArray[],
+	IN	ULONG	ArgumentArrayCapacity)
+{
+	ULONG ArgumentCount;
+	PWSTR Scan;
+
+	ArgumentCount = 0;
+	Scan = CommandLine;
+
+	while (*Scan != L'\0' && ArgumentCount < ArgumentArrayCapacity) {
+		//
+		// Skip leading whitespace.
+		//
+
+		while (*Scan == L' ' || *Scan == L'\t') {
+			++Scan;
+		}
+
+		if (*Scan == L'\0') {
+			break;
+		}
+
+		ArgumentArray[ArgumentCount++] = Scan;
+
+		//
+		// Scan to the end of this argument, handling quotes.
+		//
+
+		while (*Scan != L'\0' && (*Scan != L' ' && *Scan != L'\t')) {
+			if (*Scan == L'"') {
+				++Scan;
+
+				while (*Scan != L'\0' && *Scan != L'"') {
+					++Scan;
+				}
+
+				if (*Scan == L'"') {
+					++Scan;
+				}
+			} else {
+				++Scan;
+			}
+		}
+
+		if (*Scan != L'\0') {
+			*Scan++ = L'\0';
+		}
+	}
+
+	return ArgumentCount;
+}
+
+//
+// Resize the console to the given dimensions (the classic
+// SetConsoleScreenBufferSize / SetConsoleWindowInfo dance, which must cope
+// with the constraint that the window must always fit inside the buffer).
+//
+
+BOOLEAN ConPtyResizeConsole(
+	IN	HANDLE	ConsoleHandle,
+	IN	SHORT	Width,
+	IN	SHORT	Height)
+{
+	SMALL_RECT WindowRectangle;
+	COORD BufferSize;
+	BOOL Success;
+
+	if (Width < 1 || Height < 1) {
+		return FALSE;
+	}
+
+	BufferSize.X = Width;
+	BufferSize.Y = Height;
+
+	WindowRectangle.Left = 0;
+	WindowRectangle.Top = 0;
+	WindowRectangle.Right = (SHORT) (Width - 1);
+	WindowRectangle.Bottom = (SHORT) (Height - 1);
+
+	//
+	// If the console is shrinking, set the window first; otherwise set the
+	// buffer first. If that fails, try the other order.
+	//
+
+	Success = SetConsoleWindowInfo(ConsoleHandle, TRUE, &WindowRectangle);
+
+	if (Success) {
+		Success = SetConsoleScreenBufferSize(ConsoleHandle, BufferSize);
+	}
+
+	if (!Success) {
+		Success = SetConsoleScreenBufferSize(ConsoleHandle, BufferSize);
+
+		if (Success) {
+			Success = SetConsoleWindowInfo(ConsoleHandle, TRUE, &WindowRectangle);
+		}
+	}
+
+	if (!Success) {
+		//
+		// Some widths are impossible on legacy consoles (e.g. exactly 1).
+		// Try to at least make the window match.
+		//
+
+		SetConsoleWindowInfo(ConsoleHandle, TRUE, &WindowRectangle);
+	}
+
+	return (BOOLEAN) Success;
+}
+
+//
+// Write raw bytes to the VT output pipe (the terminal's hOutput). If the
+// pipe has broken (the terminal closed the pseudo console), the agent
+// exits: this is one of the ways session end is detected.
+//
+
+BOOLEAN ConPtyWriteOutput(
+	IN	CONST BYTE *	Buffer,
+	IN	ULONG		BufferCb)
+{
+	ULONG BytesWritten;
+
+	if (BufferCb == 0) {
+		return TRUE;
+	}
+
+	if (!WriteFile(
+		ConPtyAgentState.OutputPipe,
+		Buffer,
+		BufferCb,
+		&BytesWritten,
+		NULL)) {
+
+		ExitProcess(0);
+	}
+
+	return TRUE;
+}
+
+//
+// The agent ignores console Ctrl events. This matters when
+// ClosePseudoConsole asks us to shut down: we broadcast a Ctrl-C to the
+// remaining console processes (to mimic the user closing a console window),
+// and we must not kill ourselves in the process.
+//
+
+STATIC BOOL WINAPI ConPtyCtrlHandler(
+	IN	ULONG	ControlType)
+{
+	return TRUE;
+}
+
+//
+// Thread which reads control messages (resize, close) from the inherited
+// control pipe.
+//
+
+DWORD WINAPI ConPtyControlThread(
+	IN	PVOID	Parameter)
+{
+	KEXCONPTY_CONTROL_MESSAGE Message;
+	ULONG BytesRead;
+
+	UNREFERENCED_PARAMETER(Parameter);
+
+	while (ReadFile(
+		ConPtyAgentState.ControlPipe,
+		&Message,
+		KEXCONPTY_CONTROL_MESSAGE_CB,
+		&BytesRead,
+		NULL)) {
+
+		if (BytesRead < KEXCONPTY_CONTROL_MESSAGE_CB) {
+			break;
+		}
+
+		switch (Message.Code) {
+		case KEXCONPTY_SIGNAL_RESIZE_WINDOW:
+			ConPtyResizeConsole(
+				ConPtyAgentState.ConOut,
+				(SHORT) Message.Width,
+				(SHORT) Message.Height);
+			break;
+
+		case KEXCONPTY_SIGNAL_CLEAR_WINDOW:
+			//
+			// ConptyClearPseudoConsole is not part of the public
+			// consoleapi.h, but clear the console anyway if asked to.
+			//
+
+			{
+				CONSOLE_SCREEN_BUFFER_INFO Info;
+				DWORD CharsWritten;
+				COORD Origin;
+
+				Origin.X = 0;
+				Origin.Y = 0;
+
+				if (GetConsoleScreenBufferInfo(ConPtyAgentState.ConOut, &Info)) {
+					CharsWritten = (DWORD) Info.dwSize.X * Info.dwSize.Y;
+
+					FillConsoleOutputCharacterW(
+						ConPtyAgentState.ConOut,
+						L' ',
+						CharsWritten,
+						Origin,
+						&CharsWritten);
+
+					FillConsoleOutputAttribute(
+						ConPtyAgentState.ConOut,
+						Info.wAttributes,
+						CharsWritten,
+						Origin,
+						&CharsWritten);
+
+					SetConsoleCursorPosition(ConPtyAgentState.ConOut, Origin);
+				}
+			}
+
+			break;
+
+		case KEXCONPTY_SIGNAL_CLOSE:
+			//
+			// ClosePseudoConsole was called. Mimic the user closing the
+			// console window: send a Ctrl-C to the other processes on this
+			// console (best effort), then terminate the agent, which
+			// closes the VT streams as the real ConPTY would.
+			//
+
+			GenerateConsoleCtrlEvent(0, 0);
+			Sleep(200);
+			ExitProcess(0);
+			break;
+
+		default:
+			break;
+		}
+	}
+
+	//
+	// The control pipe closed, which means the terminal closed the pseudo
+	// console.
+	//
+
+	ExitProcess(0);
+	return 0;
+}
+
+//
+// Agent entry point (custom, CRT-free; see KexConPTY.vcxproj).
+//
+
+VOID WINAPI EntryPoint(
+	VOID)
+{
+	PWSTR CommandLine;
+	PWSTR ArgumentArray[CONPTY_MAX_ARGUMENTS];
+	ULONG ArgumentCount;
+	ULONG Index;
+	ULONG Width;
+	ULONG Height;
+	ULONG ControlPipeValue;
+	ULONG ReadyEventValue;
+	BOOLEAN InheritCursor;
+	HANDLE Threads[3];
+
+	Width = 80;
+	Height = 25;
+	ControlPipeValue = 0;
+	ReadyEventValue = 0;
+	InheritCursor = FALSE;
+
+	//
+	// Parse the command line.
+	//
+
+	CommandLine = GetCommandLineW();
+	ArgumentCount = ConPtyTokenizeCommandLine(
+		CommandLine,
+		ArgumentArray,
+		ARRAYSIZE(ArgumentArray));
+
+	for (Index = 0; Index < ArgumentCount; ++Index) {
+		PCWSTR Argument;
+
+		Argument = ArgumentArray[Index];
+
+		if (ConPtyStringEquals(Argument, KEXCONPTY_WIDTH_OPTION)) {
+			if (Index + 1 < ArgumentCount) {
+				ConPtyParseNumber(ArgumentArray[++Index], &Width);
+			}
+		} else if (ConPtyStringEquals(Argument, KEXCONPTY_HEIGHT_OPTION)) {
+			if (Index + 1 < ArgumentCount) {
+				ConPtyParseNumber(ArgumentArray[++Index], &Height);
+			}
+		} else if (ConPtyStringEquals(Argument, KEXCONPTY_CONTROL_OPTION)) {
+			if (Index + 1 < ArgumentCount) {
+				ConPtyParseNumber(ArgumentArray[++Index], &ControlPipeValue);
+			}
+		} else if (ConPtyStringEquals(Argument, KEXCONPTY_READYEVENT_OPTION)) {
+			if (Index + 1 < ArgumentCount) {
+				ConPtyParseNumber(ArgumentArray[++Index], &ReadyEventValue);
+			}
+		} else if (ConPtyStringEquals(Argument, KEXCONPTY_INHERITCURSOR_OPTION)) {
+			InheritCursor = TRUE;
+		}
+	}
+
+	if (Width > CONPTY_MAX_WIDTH) {
+		Width = 80;
+	}
+
+	if (Height > CONPTY_MAX_HEIGHT) {
+		Height = 25;
+	}
+
+	//
+	// Open the console buffers. The agent was created as a console
+	// subsystem process, so it is already attached to the (windowless)
+	// console allocated for it by CreatePseudoConsole.
+	//
+
+	ConPtyAgentState.ConOut = CreateFileW(
+		L"CONOUT$",
+		GENERIC_READ | GENERIC_WRITE,
+		FILE_SHARE_READ | FILE_SHARE_WRITE,
+		NULL,
+		OPEN_EXISTING,
+		0,
+		NULL);
+
+	ConPtyAgentState.ConIn = CreateFileW(
+		L"CONIN$",
+		GENERIC_READ | GENERIC_WRITE,
+		FILE_SHARE_READ | FILE_SHARE_WRITE,
+		NULL,
+		OPEN_EXISTING,
+		0,
+		NULL);
+
+	ConPtyAgentState.ControlPipe = (HANDLE) (ULONG_PTR) ControlPipeValue;
+	ConPtyAgentState.InputPipe = GetStdHandle(STD_INPUT_HANDLE);
+	ConPtyAgentState.OutputPipe = GetStdHandle(STD_OUTPUT_HANDLE);
+	ConPtyAgentState.InheritCursorPending = FALSE;
+
+	if (ConPtyAgentState.ConOut == INVALID_HANDLE_VALUE ||
+		ConPtyAgentState.ConIn == INVALID_HANDLE_VALUE ||
+		ConPtyAgentState.InputPipe == INVALID_HANDLE_VALUE ||
+		ConPtyAgentState.OutputPipe == INVALID_HANDLE_VALUE ||
+		ConPtyAgentState.ControlPipe == NULL ||
+		ConPtyAgentState.ControlPipe == INVALID_HANDLE_VALUE) {
+
+		//
+		// We can't work like this. The ready event will never be set, so
+		// the parent will time out and terminate us.
+		//
+
+		if (ReadyEventValue != 0) {
+			SetEvent((HANDLE) (ULONG_PTR) ReadyEventValue);
+		}
+
+		ExitProcess(1);
+	}
+
+	//
+	// Resize the console to the requested dimensions.
+	//
+
+	ConPtyResizeConsole(
+		ConPtyAgentState.ConOut,
+		(SHORT) Width,
+		(SHORT) Height);
+
+	//
+	// Set the console modes to the defaults used by a fresh ConPTY:
+	// cooked line input with echo, processed input (so Ctrl-C works as
+	// usual) and mouse input on the input side; processed output with
+	// wrapping on the output side.
+	//
+
+	{
+		DWORD Mode;
+
+		Mode = ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT |
+			ENABLE_MOUSE_INPUT | ENABLE_EXTENDED_FLAGS |
+			ENABLE_QUICK_EDIT_MODE | ENABLE_INSERT_MODE;
+
+		SetConsoleMode(ConPtyAgentState.ConIn, Mode);
+
+		Mode = ENABLE_PROCESSED_OUTPUT | ENABLE_WRAP_AT_EOL_OUTPUT;
+		SetConsoleMode(ConPtyAgentState.ConOut, Mode);
+	}
+
+	//
+	// Ignore console control events, as described at ConPtyCtrlHandler.
+	//
+
+	SetConsoleCtrlHandler(ConPtyCtrlHandler, TRUE);
+
+	//
+	// If the terminal asked to inherit its cursor position (the
+	// PSEUDOCONSOLE_INHERIT_CURSOR flag), send a Device Status Report to the
+	// output stream; the terminal replies with "ESC [ row ; col R", which
+	// vtinput.c recognizes and turns into SetConsoleCursorPosition. This is
+	// exactly what the real ConPTY does.
+	//
+
+	if (InheritCursor) {
+		ConPtyAgentState.InheritCursorPending = TRUE;
+		ConPtyWriteOutput((CONST BYTE *) "\x1b[6n", 5);
+	}
+
+	//
+	// Signal the parent that the console is ready for a client process to
+	// be attached.
+	//
+
+	if (ReadyEventValue != 0) {
+		SetEvent((HANDLE) (ULONG_PTR) ReadyEventValue);
+	}
+
+	//
+	// Start the worker threads.
+	//
+
+	Threads[0] = CreateThread(NULL, 0, ConPtyInputThread, NULL, 0, NULL);
+	Threads[1] = CreateThread(NULL, 0, ConPtyOutputThread, NULL, 0, NULL);
+	Threads[2] = CreateThread(NULL, 0, ConPtyControlThread, NULL, 0, NULL);
+
+	if (Threads[0] == NULL || Threads[1] == NULL || Threads[2] == NULL) {
+		ExitProcess(1);
+	}
+
+	//
+	// The main thread now just waits. All exit paths are ExitProcess calls
+	// made by the worker threads (broken pipes, console death, or the CLOSE
+	// control message).
+	//
+
+	WaitForMultipleObjects(
+		ARRAYSIZE(Threads),
+		Threads,
+		TRUE,
+		INFINITE);
+
+	ExitProcess(0);
+}

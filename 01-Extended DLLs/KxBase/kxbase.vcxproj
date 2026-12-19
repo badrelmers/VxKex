@@ -230,6 +230,7 @@
     <ClCompile Include="appmodel.c" />
     <ClCompile Include="appstate.c" />
     <ClCompile Include="cfgmgr.c" />
+    <ClCompile Include="conpty.c" />
     <ClCompile Include="conansi.c" />
     <ClCompile Include="console.c" />
     <ClCompile Include="consup.c" />
