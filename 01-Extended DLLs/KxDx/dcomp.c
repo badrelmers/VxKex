@@ -6,7 +6,9 @@ KXDXAPI HRESULT WINAPI DCompositionCreateDevice(
 	IN	REFIID		RefIID,
 	OUT	PPVOID		DCompositionDevice)
 {
-	ASSERT (DCompositionDevice != NULL);
+	if (DCompositionDevice == NULL) {
+		return E_POINTER;
+	}
 
 	KexLogUnimplementedFunctionEvent();
 	*DCompositionDevice = NULL;
@@ -18,7 +20,9 @@ KXDXAPI HRESULT WINAPI DCompositionCreateDevice2(
 	IN	REFIID		RefIID,
 	OUT	PPVOID		DCompositionDevice)
 {
-	ASSERT (DCompositionDevice != NULL);
+	if (DCompositionDevice == NULL) {
+		return E_POINTER;
+	}
 
 	KexLogUnimplementedFunctionEvent();
 	*DCompositionDevice = NULL;
@@ -30,7 +34,9 @@ KXDXAPI HRESULT WINAPI DCompositionCreateDevice3(
 	IN	REFIID		RefIID,
 	OUT	PPVOID		DCompositionDevice)
 {
-	ASSERT (DCompositionDevice != NULL);
+	if (DCompositionDevice == NULL) {
+		return E_POINTER;
+	}
 
 	KexLogUnimplementedFunctionEvent();
 	*DCompositionDevice = NULL;

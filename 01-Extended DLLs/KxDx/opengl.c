@@ -48,9 +48,24 @@ STATIC VOID glBlitFramebuffer(
 		pglBlitFramebuffer = (PVOID) wglGetProcAddress("glBlitFramebuffer");
 	}
 
-	ASSERT (pglBlitFramebuffer != NULL);
-
 	if (!pglBlitFramebuffer) {
+		//
+		// The OpenGL driver does not have this function (or no GL
+		// context was current when it was resolved). The failure is
+		// logged once so that it is visible in VxlView; the call is
+		// ignored, because without the driver function there is no
+		// work which could be done here.
+		//
+
+		STATIC BOOLEAN LoggedFailure = FALSE;
+
+		if (!LoggedFailure) {
+			LoggedFailure = TRUE;
+			KexLogWarningEvent(
+				L"pglBlitFramebuffer could not be resolved from the OpenGL "
+				L"driver; calls to it will be ignored.");
+		}
+
 		return;
 	}
 
@@ -77,9 +92,24 @@ STATIC VOID glBindFramebuffer(
 		pglBindFramebuffer = (PVOID) wglGetProcAddress("glBindFramebuffer");
 	}
 
-	ASSERT (pglBindFramebuffer != NULL);
-
 	if (!pglBindFramebuffer) {
+		//
+		// The OpenGL driver does not have this function (or no GL
+		// context was current when it was resolved). The failure is
+		// logged once so that it is visible in VxlView; the call is
+		// ignored, because without the driver function there is no
+		// work which could be done here.
+		//
+
+		STATIC BOOLEAN LoggedFailure = FALSE;
+
+		if (!LoggedFailure) {
+			LoggedFailure = TRUE;
+			KexLogWarningEvent(
+				L"pglBindFramebuffer could not be resolved from the OpenGL "
+				L"driver; calls to it will be ignored.");
+		}
+
 		return;
 	}
 
@@ -96,9 +126,24 @@ STATIC CONST GLubyte *glGetStringi(
 		pglGetStringi = (PVOID) wglGetProcAddress("glGetStringi");
 	}
 
-	ASSERT (pglGetStringi != NULL);
-
 	if (!pglGetStringi) {
+		//
+		// The OpenGL driver does not have this function (or no GL
+		// context was current when it was resolved). The failure is
+		// logged once so that it is visible in VxlView; the call is
+		// ignored, because without the driver function there is no
+		// work which could be done here.
+		//
+
+		STATIC BOOLEAN LoggedFailure = FALSE;
+
+		if (!LoggedFailure) {
+			LoggedFailure = TRUE;
+			KexLogWarningEvent(
+				L"pglGetStringi could not be resolved from the OpenGL "
+				L"driver; calls to it will be ignored.");
+		}
+
 		return NULL;
 	}
 
@@ -114,9 +159,24 @@ STATIC VOID glLinkProgram(
 		pglLinkProgram = (PVOID) wglGetProcAddress("glLinkProgram");
 	}
 
-	ASSERT (pglLinkProgram != NULL);
-
 	if (!pglLinkProgram) {
+		//
+		// The OpenGL driver does not have this function (or no GL
+		// context was current when it was resolved). The failure is
+		// logged once so that it is visible in VxlView; the call is
+		// ignored, because without the driver function there is no
+		// work which could be done here.
+		//
+
+		STATIC BOOLEAN LoggedFailure = FALSE;
+
+		if (!LoggedFailure) {
+			LoggedFailure = TRUE;
+			KexLogWarningEvent(
+				L"pglLinkProgram could not be resolved from the OpenGL "
+				L"driver; calls to it will be ignored.");
+		}
+
 		return;
 	}
 

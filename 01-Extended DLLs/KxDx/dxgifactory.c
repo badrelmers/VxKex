@@ -185,11 +185,15 @@ STATIC HRESULT STDMETHODCALLTYPE EnumAdapters(
 	}
 
 	Result = WrapDXGIAdapter(InnerAdapter, This, &ProxyAdapter);
-	ASSERT (SUCCEEDED(Result));
 
 	if (FAILED(Result)) {
 		// the real DXGI adapter will leak through in this case, acceptable in
-		// an error
+		// an error. The failure is logged so that it is visible in VxlView.
+		KexLogWarningEvent(
+			L"Failed to create a DXGI adapter proxy object. The real "
+			L"IDXGIAdapter interface will be handed out instead. "
+			L"HRESULT 0x%08lx",
+			Result);
 		*Adapter = InnerAdapter;
 		return S_OK;
 	}
@@ -244,9 +248,14 @@ STATIC HRESULT STDMETHODCALLTYPE CreateSoftwareAdapter(
 	}
 
 	Result = WrapDXGIAdapter(InnerAdapter, This, &ProxyAdapter);
-	ASSERT (SUCCEEDED(Result));
 
 	if (FAILED(Result)) {
+		KexLogWarningEvent(
+			L"Failed to create a DXGI adapter proxy object. The real "
+			L"IDXGIAdapter interface will be handed out instead. "
+			L"HRESULT 0x%08lx",
+			Result);
+
 		*Adapter = InnerAdapter;
 		return S_OK;
 	}
@@ -281,9 +290,14 @@ STATIC HRESULT STDMETHODCALLTYPE EnumAdapters1(
 	}
 
 	Result = WrapDXGIAdapter((IDXGIAdapter *) InnerAdapter, This, &ProxyAdapter);
-	ASSERT (SUCCEEDED(Result));
 
 	if (FAILED(Result)) {
+		KexLogWarningEvent(
+			L"Failed to create a DXGI adapter proxy object. The real "
+			L"IDXGIAdapter1 interface will be handed out instead. "
+			L"HRESULT 0x%08lx",
+			Result);
+
 		*Adapter = InnerAdapter;
 		return S_OK;
 	}
@@ -865,8 +879,21 @@ HRESULT WrapDXGIFactory(
 			&IID_IDXGIFactory1,
 			(PPVOID) &Proxy->InnerFactory1);
 
-		// IDXGIFactory1 should always succeed on Win7 even without Platform Update.
-		ASSERT (SUCCEEDED(Result));
+		if (FAILED(Result)) {
+			//
+			// IDXGIFactory1 was expected to succeed on every Windows 7
+			// installation, but the system DXGI factory refused the
+			// QueryInterface. The failure is logged so that it is visible
+			// in VxlView, and the wrap operation fails cleanly instead of
+			// asserting.
+			//
+
+			KexLogWarningEvent(
+				L"Failed to create the DXGI factory proxy object: "
+				L"QueryInterface for IID_IDXGIFactory1 on the system DXGI "
+				L"factory returned 0x%08lx.",
+				Result);
+		}
 	}
 
 	if (FAILED(Result)) {

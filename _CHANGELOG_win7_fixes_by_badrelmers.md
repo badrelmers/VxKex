@@ -15,6 +15,7 @@ The series so far:
 | 0005 | `0005-kxmi-lnk4104-private-forwarders.patch` | KxMi link fix: mmdevapi entry points exported PRIVATE |
 | 0006 | `0006-kxuser-stream-c4133-setfilepointerex-type-fix.patch` | KxUser compile fix: `stream.c` C4133 (`SetFilePointerEx` out-param type) |
 | 0007 | `0007-kxbase-flsgetvalue2-kxdx-dxgifactorymedia.patch` | Zed/NoteCraft startup: `FlsGetValue2` (KxBase), `IDXGIFactoryMedia` (KxDx), failure-path logging |
+| 0008 | `0008-kxdx-assert-hardening-media-factory-qi.patch` | KxDx debug-assert crash (NoteCraft `c0000420` in `kxdx.DLL`) removed; media proxy serves factory IIDs |
 
 Each patch applies on top of the previous one, in the numbered order.
 
@@ -260,3 +261,71 @@ application and never the log, which made runtime diagnosis guesswork.
 def/project files, the KxDx project files, `dxgi.c`, `dxgifactory.c`,
 `kxdxp.h`, plus the logging additions in `stream.c`, `coremessaging.c`,
 `audio.c` and `d3d11interop.c`, and this changelog and the readme.
+
+## Patch 0008 - KxDx debug-only assert kills removed (NoteCraft APPCRASH)
+
+After patch 0007 NoteCraft stopped exiting at factory creation but started
+crashing instead: `APPCRASH`, fault module `kxdx.DLL`, exception code
+`c0000420` (STATUS_ASSERTION_FAILURE) at offset `0x43d6`, while the VxKex
+log showed no warning or error at all.
+
+The mechanism is now identified and removed. The VxKex `ASSERT` macro for
+DLL targets (`00-Common Headers/KexAssert.h`) compiles to `DbgPrint(...)`
+followed by `__int2c()`, and `int 2Ch` in user mode raises exactly
+`STATUS_ASSERTION_FAILURE`. `DbgPrint` output goes to a kernel debugger
+only - it never reaches the VxKex log - so on a debug build every "should
+never happen" assert is an invisible process kill. KxDx contained fourteen
+assert sites whose failures are actually handled by the code directly
+below them (graceful fallback or early return); any of them firing turned
+a recoverable condition into the crash above.
+
+Every one of them is converted into a logged warning plus the existing
+graceful path:
+
+1. **`dxgifactorymedia.c`, `dxgifactory.c` (`WrapDXGIFactory`),
+   `dxgiadapter.c` (`WrapDXGIAdapter`)** - a `QueryInterface` for
+   `IID_IDXGIFactory1` / `IID_IDXGIAdapter1` failing on the system DXGI
+   object now logs a warning with the HRESULT and fails the wrap cleanly
+   (the caller receives the error instead of a killed process).
+2. **`dxgifactory.c` (`EnumAdapters`, `CreateSoftwareAdapter`,
+   `EnumAdapters1`)** - an adapter proxy wrap failure logs a warning; the
+   real adapter keeps being handed to the caller, as before.
+3. **`opengl.c` (`glBlitFramebuffer`, `glBindFramebuffer`, `glGetStringi`,
+   `glLinkProgram` wrappers)** - an unresolvable driver function logs a
+   one-shot warning (no log flooding from per-frame calls); the call is
+   ignored / returns `NULL`, as before.
+4. **`rptnoint.c`** - `StringFromIID` failing no longer asserts; the error
+   event reports the IID as `{unknown}`, which already exposes it.
+5. **`dcomp.c` (`DCompositionCreateDevice` 1/2/3)** - a `NULL` output
+   pointer used to assert in debug builds and dereference `NULL` in
+   release builds; it now returns `E_POINTER`, matching `d3d11interop.c`.
+6. The two `dllmain.c` load-time asserts remain (they did not fire - kxdx
+   mapped fine in both application logs).
+
+`IDXGIFactoryMedia::QueryInterface` now also serves the `IDXGIFactory0..7`
+interface IDs by returning the normal factory proxy object
+(`WrapDXGIFactory`), which wraps the same inner factory. On Windows 8.1+
+the object handed out for `IID_IDXGIFactoryMedia` is the factory object
+itself, so callers reach the factory methods through `QueryInterface`; the
+patch 0007 media proxy only answered `IUnknown` / `IID_IDXGIFactoryMedia`,
+so such callers received `E_NOINTERFACE`.
+
+Answering the standing question about hidden errors: the hidden failure
+in this crash was not in the badrelmers patch code but in the debug-build
+assert mechanism itself - `DbgPrint` output which cannot be seen without a
+kernel debugger attached, followed by an `int 2C` which terminates the
+process with an exception code that says nothing about the site. Every
+assert site in KxDx now either works, fails cleanly, or leaves a named
+warning entry in the VxKex log with the HRESULT.
+
+6 files changed: `dxgifactorymedia.c`, `dxgifactory.c`, `dxgiadapter.c`,
+`opengl.c`, `rptnoint.c`, `dcomp.c`.
+
+The `D3DKMT*` / `DwmIsNonClientRenderingEnabled` imports from the real
+`gdi32` / `dwmapi` are still not stubbed: both current application logs no
+longer show those resolve warnings (the previous run passed beyond them -
+they were optional probes, proven non-fatal), and they do not appear in the
+crash path. They stay documented as known limitations until a log shows
+one of them being called.
+
+by badrelmers

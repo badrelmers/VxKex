@@ -37,6 +37,11 @@
 // Revision History:
 //
 //     badrelmers              20-Dec-2026  Initial creation.
+//     badrelmers              20-Dec-2026  QueryInterface now serves the
+//                                          IDXGIFactory0..7 interfaces by
+//                                          returning the factory proxy;
+//                                          proxy creation failures are
+//                                          logged instead of asserted.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -59,6 +64,8 @@ STATIC HRESULT STDMETHODCALLTYPE MediaFactoryQueryInterface(
 		IN	REFIID						RefIID,
 		OUT	PPVOID						Object)
 {
+	ULONG Index;
+
 	*Object = NULL;
 
 	if (IsEqualIID(RefIID, &IID_IUnknown) ||
@@ -67,6 +74,23 @@ STATIC HRESULT STDMETHODCALLTYPE MediaFactoryQueryInterface(
 		MediaFactoryAddRef(This);
 		*Object = This;
 		return S_OK;
+	}
+
+	//
+	// On Windows 8.1 and later the object handed out for
+	// IID_IDXGIFactoryMedia is the factory object itself, so callers
+	// can QueryInterface it for the IDXGIFactory0..7 interfaces in
+	// order to reach the factory methods. Mirror that by returning
+	// the normal factory proxy object (dxgifactory.c), which wraps
+	// the same inner factory.
+	//
+
+	for (Index = 0; Index < ARRAYSIZE(SupportedDXGIFactoryIIDs); ++Index) {
+		if (IsEqualIID(RefIID, SupportedDXGIFactoryIIDs[Index])) {
+			return WrapDXGIFactory(
+				(IDXGIFactory *) This->InnerFactory1,
+				(PPKXDX_DXGI_PROXY_FACTORY) Object);
+		}
 	}
 
 	ReportNoInterfaceError(
@@ -199,8 +223,21 @@ HRESULT WrapDXGIFactoryMedia(
 		&IID_IDXGIFactory1,
 		(PPVOID) &Proxy->InnerFactory1);
 
-	// IDXGIFactory1 should always succeed on Win7 even without Platform Update.
-	ASSERT (SUCCEEDED(Result));
+	if (FAILED(Result)) {
+		//
+		// IDXGIFactory1 was expected to succeed on every Windows 7
+		// installation, but the system DXGI factory refused the
+		// QueryInterface. The failure is logged so that it is visible
+		// in VxlView, and the wrap operation fails cleanly instead of
+		// asserting.
+		//
+
+		KexLogWarningEvent(
+			L"Failed to create the IDXGIFactoryMedia proxy object: "
+			L"QueryInterface for IID_IDXGIFactory1 on the system DXGI "
+			L"factory returned 0x%08lx.",
+			Result);
+	}
 
 	if (FAILED(Result)) {
 		// SafeFree sets Proxy to NULL

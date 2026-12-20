@@ -12,7 +12,6 @@ VOID ReportNoInterfaceError(
 	BSTR IidAsString;
 
 	Result2 = StringFromIID(RefIID, &IidAsString);
-	ASSERT (SUCCEEDED(Result2));
 
 	if (FAILED(Result2)) {
 		IidAsString = L"{unknown}";

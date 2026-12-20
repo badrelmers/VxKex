@@ -333,8 +333,21 @@ HRESULT WrapDXGIAdapter(
 			&IID_IDXGIAdapter1,
 			(PPVOID) &Proxy->InnerAdapter1);
 
-		// IDXGIAdapter1 should always be available on win7
-		ASSERT (SUCCEEDED(Result));
+		if (FAILED(Result)) {
+			//
+			// IDXGIAdapter1 was expected to be available on every
+			// Windows 7 installation, but the system DXGI adapter
+			// refused the QueryInterface. The failure is logged so that
+			// it is visible in VxlView, and the wrap operation fails
+			// cleanly instead of asserting.
+			//
+
+			KexLogWarningEvent(
+				L"Failed to create the DXGI adapter proxy object: "
+				L"QueryInterface for IID_IDXGIAdapter1 on the system DXGI "
+				L"adapter returned 0x%08lx.",
+				Result);
+		}
 	}
 
 	if (FAILED(Result)) {
