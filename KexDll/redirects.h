@@ -60,6 +60,13 @@ STATIC CONST UNICODE_STRING DllRedirects[][2] = {
 	DLL_REDIRECT("imm32",										"kx"				)
 	DLL_REDIRECT("tbs",											"kx"				)
 
+	// mmdevapi.dll exists on Windows 7, but ActivateAudioInterfaceAsync
+	// (which applications statically import through the Rust "windows"
+	// crate, e.g. the Zed editor) was added in Windows 8. kx implements
+	// that export (audio.c in KxMi); the rest of mmdevapi.dll's exports
+	// are forwarded to the real DLL (forwards.c in KxMi).
+	DLL_REDIRECT("mmdevapi",										"kx"				)
+
 	// Windows 8+ WinRT DLLs which do not exist at all on Windows 7. They are
 	// rewritten to kx, which provides the Win32 interop exports which
 	// applications statically import from them (datapdf.c in KxMi). WinRT

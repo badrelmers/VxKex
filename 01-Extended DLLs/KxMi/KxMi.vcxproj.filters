@@ -15,6 +15,9 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="audio.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="coremessaging.c">
       <Filter>Source Files</Filter>
     </ClCompile>

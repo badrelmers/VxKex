@@ -1042,3 +1042,10 @@
 #pragma comment(linker, "/export:Tbsip_Submit_Command=tbs.Tbsip_Submit_Command")
 #pragma comment(linker, "/export:Tbsip_Submit_Command_NonBlocking=tbs.Tbsip_Submit_Command_NonBlocking")
 #pragma comment(linker, "/export:Tbsip_TestMorBit=tbs.Tbsip_TestMorBit")
+// Generated manually from the mmdevapi.dll export table (the same export
+// list as Windows 10, minus ActivateAudioInterfaceAsync, which is
+// implemented in audio.c). mmdevapi.dll is rewritten to kx in
+// KexDll/redirects.h.
+#pragma comment(linker, "/export:DllCanUnloadNow=mmdevapi.DllCanUnloadNow")
+#pragma comment(linker, "/export:DllGetClassObject=mmdevapi.DllGetClassObject")
+#pragma comment(linker, "/export:DllRegisterServer=mmdevapi.DllRegisterServer")

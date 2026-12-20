@@ -229,6 +229,7 @@
     </ResourceCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="audio.c" />
     <ClCompile Include="coremessaging.c" />
     <ClCompile Include="datapdf.c" />
     <ClCompile Include="dllmain.c" />

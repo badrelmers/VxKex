@@ -1,0 +1,138 @@
+# VxKex Windows 7 fixes - changelog (patches by badrelmers)
+
+This file documents every change made by the win7-fixes patch series, in the
+order the patches must be applied. The base for the series is upstream VxKex
+1.2.3.2383 (commit `c8cc15d`).
+
+The series so far:
+
+| Patch | File | Subject |
+| --- | --- | --- |
+| 0001 | `0001-conpty-kexconpty-win10-terminal-support.patch` | ConPTY + D3D11 WinRT interop |
+| 0002 | `0002-kxdx-d3d11interop-fixes.patch` | `CreateDirect3D11DeviceFromDXGIDevice` corrections |
+| 0003 | `0003-kxmi-coremessaging-datapdf-c4789-fix.patch` | DispatcherQueue, Windows.Data.Pdf, ConPTY C4789 fix |
+| 0004 | `0004-kxmi-mmdevapi-kxuser-streams.patch` | `ActivateAudioInterfaceAsync`, stream apiset, attribution + docs |
+
+Each patch applies on top of the previous one, in the numbered order.
+
+## Patch 0001 - ConPTY + D3D11 WinRT interop
+
+Replaced the `E_NOTIMPL` ConPTY stubs with a full native implementation of
+the Windows 10 pseudo console API set, so terminal hosts (Zed, VS Code's
+integrated terminal, and any other `CreatePseudoConsole` consumer) start and
+work on Windows 7:
+
+- `CreatePseudoConsole`, `ResizePseudoConsole`, `ClosePseudoConsole`
+  implemented in `01-Extended DLLs/KxBase/conpty.c`.
+- New agent process (`01-Extended DLLs/../KexConPTY/`): a Win32 console
+  agent in the winpty/ConEmu model (`agent.c`, `vtinput.c`, `vtoutput.c`)
+  which translates between the VT endpoint and the classic console API.
+- `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE` is interposed and honored in
+  `Ext_CreateProcessA/W` (shadow attribute table + console attach at
+  spawn), `STARTUPINFOEX` conversion and pipe/`PROC_THREAD_ATTRIBUTE_LIST`
+  handling updated accordingly (`process.c`, `dllmain.c`, `forwards.c`,
+  `kxbase.def`, `kxbase.vcxproj`, `kxbasep.h`, `00-Common Headers/`
+  updates).
+- ConPTY GUI/KexCfg switches and the setup/cleanup plumbing in `KexCfg`,
+  `KexShlEx`, `KxCfgHlp`, `VxKexLdr` and `VxKex.sln` (new project
+  registration).
+- `README-CONPTY.md` documenting all of the above.
+
+29 files changed (the ConPTY set; the KxDx interop files are patch 0002).
+
+## Patch 0002 - D3D11 WinRT interop (final version)
+
+The Windows 8 `d3d11.dll` WinRT interop exports used by Zed's GPU stack,
+delivered in their final, verified form:
+
+- `CreateDirect3D11DeviceFromDXGIDevice` and
+  `CreateDirect3D11SurfaceFromDXGISurface` in
+  `01-Extended DLLs/KxDx/d3d11interop.c` (hand-written COM objects in pure C;
+  the first cut of this code hit the `C2166` "l-value specifies const
+  object" VS2010 error and was corrected before delivery).
+- The `ISimpleOrientationSensor`-style QI matrices and interface IDs in
+  `iid.c`, and the `KxDx` project/def/header updates
+  (`kxdx.def`, `kxdxp.h`, `00-Common Headers/KxDx.h`, `buildcfg.h`,
+  project files).
+
+8 files changed (all in `KxDx` and `00-Common Headers/KxDx.h`).
+
+## Patch 0003 - CoreMessaging (DispatcherQueue) + Windows.Data.Pdf + ConPTY C4789 fix
+
+Three fixes in one patch:
+
+1. **Debug build failure `conpty.c(1312) warning C4789`** - a real bug in
+   the ConPTY code, not a memory problem: in `Ext_CreateProcessA`, the
+   `STARTUPINFO` conversion buffer was a plain `STARTUPINFOW` while the
+   extended-startup-info path stored the `lpAttributeList` pointer 8 bytes
+   past the end of that buffer. The conversion now uses a real
+   `STARTUPINFOEXW` buffer. (Release builds took a different optimization
+   path which did not trip the static buffer analysis, which is why only
+   the Debug build failed.)
+2. **Zed: `CreateDispatcherQueueController` entry point not found in kx** -
+   implemented for real in `01-Extended DLLs/KxMi/coremessaging.c`:
+   `IDispatcherQueueController` / `IDispatcherQueue` /
+   `IDispatcherQueue2` / `IDispatcherQueueTimer` objects with
+   `TryEnqueue` posted to a message-only window (the real
+   `DQTYPE_THREAD_CURRENT` behavior), timers, `ShutdownQueueAsync` with
+   the WinRT "completed handler set on a completed action fires
+   immediately" contract, and the `IAsyncAction`/`IAsyncInfo` pair.
+3. **NoteCraft: `windows.data.pdf.dll is missing`** - added the
+   `Windows.Data.Pdf -> kx` rewrite (KexDll) and implemented the
+   `PdfCreateRenderer` stub in `01-Extended DLLs/KxMi/datapdf.c`
+   (returns `E_NOTIMPL`, so the app starts and printing reports an error
+   instead of the app failing to load).
+
+7 files changed.
+
+## Patch 0004 - mmdevapi audio + Storage streams + attribution/docs
+
+1. **Zed: `ActivateAudioInterfaceAsync` entry point not found in
+   mmdevapi.dll** - `mmdevapi.dll` exists on Windows 7 but this export was
+   added in Windows 8. VxKex now rewrites `mmdevapi.dll` to `kx`
+   (`KexDll/redirects.h`); the remaining real mmdevapi exports are
+   forwarded (`KxMi/forwards.c`) and `ActivateAudioInterfaceAsync` is
+   implemented in `01-Extended DLLs/KxMi/audio.c`: the operation object is
+   returned immediately, a worker thread activates the requested interface
+   on the default render endpoint through the Windows 7 MMDevice API
+   (`MMDeviceEnumerator` -> default endpoint -> `IMMDevice::Activate`) and
+   invokes the completion handler's `ActivateCompleted`; the caller reads
+   the result with `GetActivateResult`. Documented deviations: the device
+   interface path is ignored (Win7 cannot map it), activation parameters
+   are not forwarded, the callback is delivered on the worker thread.
+2. **NoteCraft: `CreateRandomAccessStreamOnFile` entry point not found in
+   kxuser** - the api-ms-win-shcore-stream-winrt apiset (already rewritten
+   to kxuser) has exactly three exports; all three are now implemented in
+   `01-Extended DLLs/KxUser/stream.c`:
+   - `CreateRandomAccessStreamOnFile` - opens the file with `CreateFileW`
+     (FileAccessMode Read/ReadWrite) and returns a full
+     `IRandomAccessStream` (Size/Position/Seek/SetSize/CloneStream,
+     `GetInputStreamAt`/`GetOutputStreamAt` with independent file
+     positions by re-opening the file, `ReadAsync`/`WriteAsync`/
+     `FlushAsync` completed synchronously with the WinRT
+     completed-handler contract, `IClosable::Close`).
+   - `CreateRandomAccessStreamOverStream` - wraps the caller's OLE
+     `IStream`.
+   - `CreateStreamOverRandomAccessStream` - returns an OLE `IStream`
+     (Read/Write/Seek/SetSize/Stat/Clone/Commit) over a stream produced by
+     this module; foreign random access streams are rejected with
+     `E_NOTIMPL`.
+   - `ReadAsync`/`WriteAsync` read and write through the caller's `IBuffer`
+     via its `IMemoryBufferByteAccess` interface and update its `Length`.
+3. **Attribution** - the author entries of every file created by this
+   series now say `badrelmers` (the author of these patches) instead of
+   `vxiiduu`. The correction is carried by the regenerated series itself
+   (the +lines of patches 0001-0003 and the new files of patch 0004);
+   patch 0004 does not need to touch the attribution lines.
+4. **Documentation** - this changelog and
+   `_README_win7_fixes_by_badrelmers.md` were added to the repository root.
+
+12 files changed: `KexDll/redirects.h`, `01-Extended DLLs/KxMi/audio.c`
+(new), `01-Extended DLLs/KxMi/forwards.c`, `01-Extended DLLs/KxMi/kxmi.def`,
+`01-Extended DLLs/KxMi/KxMi.vcxproj`,
+`01-Extended DLLs/KxMi/KxMi.vcxproj.filters`,
+`01-Extended DLLs/KxUser/stream.c` (new), `01-Extended DLLs/KxUser/kxuser.def`,
+`01-Extended DLLs/KxUser/KxUser.vcxproj`,
+`01-Extended DLLs/KxUser/KxUser.vcxproj.filters`,
+`_CHANGELOG_win7_fixes_by_badrelmers.md` and
+`_README_win7_fixes_by_badrelmers.md` (both new).

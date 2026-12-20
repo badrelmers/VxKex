@@ -1,42 +1,45 @@
 LIBRARY Kx
 EXPORTS
-	;; powrprof.c
-	PowerDeterminePlatformRoleEx
-	PowerRegisterSuspendResumeNotification
-	PowerUnregisterSuspendResumeNotification
+        ;; powrprof.c
+        PowerDeterminePlatformRoleEx
+        PowerRegisterSuspendResumeNotification
+        PowerUnregisterSuspendResumeNotification
 
-	;; userenv.c
-	CreateAppContainerProfile
-	DeleteAppContainerProfile
-	DeriveAppContainerSidFromAppContainerName
-	GetAppContainerFolderPath
-	GetAppContainerRegistryLocation
+        ;; userenv.c
+        CreateAppContainerProfile
+        DeleteAppContainerProfile
+        DeriveAppContainerSidFromAppContainerName
+        GetAppContainerFolderPath
+        GetAppContainerRegistryLocation
 
-	;; verspoof.c
-	GetFileVersionInfoW							= Ext_GetFileVersionInfoW
+        ;; verspoof.c
+        GetFileVersionInfoW                                                     = Ext_GetFileVersionInfoW
 
-	;; wldp.c
-	WldpQueryWindowsLockdownMode
-	WldpGetLockdownPolicy
+        ;; wldp.c
+        WldpQueryWindowsLockdownMode
+        WldpGetLockdownPolicy
 
-	;; uia.c
-	UiaRaiseNotificationEvent
-	UiaDisconnectProvider
-	UiaDisconnectAllProviders
-	UiaRaiseChangesEvent
+        ;; uia.c
+        UiaRaiseNotificationEvent
+        UiaDisconnectProvider
+        UiaDisconnectAllProviders
+        UiaRaiseChangesEvent
 
-	;; imm.c
-	ImmDisableLegacyIME
+        ;; imm.c
+        ImmDisableLegacyIME
 
-	;; wtsapi.c
-	WTSQuerySessionInformationA					= Ext_WTSQuerySessionInformationA
-	WTSQuerySessionInformationW					= Ext_WTSQuerySessionInformationW
+        ;; wtsapi.c
+        WTSQuerySessionInformationA                                     = Ext_WTSQuerySessionInformationA
+        WTSQuerySessionInformationW                                     = Ext_WTSQuerySessionInformationW
 
-	;; tbs.c
-	Tbsi_GetDeviceInfo							= Ext_Tbsi_GetDeviceInfo
+        ;; tbs.c
+        Tbsi_GetDeviceInfo                                                      = Ext_Tbsi_GetDeviceInfo
 
-	;; coremessaging.c
-	CreateDispatcherQueueController					 = Ext_CreateDispatcherQueueController
+        ;; coremessaging.c
+        CreateDispatcherQueueController                                  = Ext_CreateDispatcherQueueController
 
-	;; datapdf.c (windows.data.pdf.dll)
-	PdfCreateRenderer												 = Ext_PdfCreateRenderer
+        ;; audio.c (mmdevapi.dll)
+        ActivateAudioInterfaceAsync                                      = Ext_ActivateAudioInterfaceAsync
+
+        ;; datapdf.c (windows.data.pdf.dll)
+        PdfCreateRenderer                                                                                                = Ext_PdfCreateRenderer

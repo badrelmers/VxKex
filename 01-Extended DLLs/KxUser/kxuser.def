@@ -1,129 +1,137 @@
 LIBRARY KxUser
 EXPORTS
-	;;
-	;; autorot.c
-	;;
+        ;;
+        ;; autorot.c
+        ;;
 
-	SetDisplayAutoRotationPreferences
-	GetDisplayAutoRotationPreferences
-	GetAutoRotationState
+        SetDisplayAutoRotationPreferences
+        GetDisplayAutoRotationPreferences
+        GetAutoRotationState
 
-	;;
-	;; blutooth.c
-	;;
+        ;;
+        ;; blutooth.c
+        ;;
 
-	BluetoothGATTAbortReliableWrite
-	BluetoothGATTBeginReliableWrite
-	BluetoothGATTEndReliableWrite
-	BluetoothGATTGetCharacteristics
-	BluetoothGATTGetCharacteristicValue
-	BluetoothGATTGetDescriptors
-	BluetoothGATTGetDescriptorValue
-	BluetoothGATTGetIncludedServices
-	BluetoothGATTGetServices
-	BluetoothGATTRegisterEvent
-	BluetoothGATTSetCharacteristicValue
-	BluetoothGATTSetDescriptorValue
-	BluetoothGATTUnregisterEvent
+        BluetoothGATTAbortReliableWrite
+        BluetoothGATTBeginReliableWrite
+        BluetoothGATTEndReliableWrite
+        BluetoothGATTGetCharacteristics
+        BluetoothGATTGetCharacteristicValue
+        BluetoothGATTGetDescriptors
+        BluetoothGATTGetDescriptorValue
+        BluetoothGATTGetIncludedServices
+        BluetoothGATTGetServices
+        BluetoothGATTRegisterEvent
+        BluetoothGATTSetCharacteristicValue
+        BluetoothGATTSetDescriptorValue
+        BluetoothGATTUnregisterEvent
 
-	;;
-	;; misc.c
-	;;
+        ;;
+        ;; misc.c
+        ;;
 
-	CreateWindowInBand
-	GetWindowBand
-	GetProcessUIContextInformation @2521 NONAME
-	GetCurrentInputMessageSource
-	IsImmersiveProcess
-	IsWindowArranged
+        CreateWindowInBand
+        GetWindowBand
+        GetProcessUIContextInformation @2521 NONAME
+        GetCurrentInputMessageSource
+        IsImmersiveProcess
+        IsWindowArranged
 
-	;;
-	;; msgbox.c
-	;;
+        ;;
+        ;; msgbox.c
+        ;;
 
-	MessageBoxA = Ext_MessageBoxA
+        MessageBoxA = Ext_MessageBoxA
 
-	;;
-	;; pointer.c
-	;;
+        ;;
+        ;; pointer.c
+        ;;
 
-	GetPointerDevices
-	GetPointerDevice
-	GetPointerType
-	GetPointerInfo
-	GetPointerTouchInfo
-	GetPointerTouchInfoHistory
-	GetPointerFrameTouchInfo
-	GetPointerFrameTouchInfoHistory
-	GetPointerPenInfo
-	GetPointerPenInfoHistory
-	SkipPointerFrameMessages
-	GetPointerDeviceRects
-	EnableMouseInPointer
-	RegisterPointerDeviceNotifications
-	GetWindowFeedbackSetting
-	SetWindowFeedbackSetting
-	IsMouseInPointerEnabled
-	EnableMouseInPointer
-	InitializeTouchInjection
-	InjectTouchInput
+        GetPointerDevices
+        GetPointerDevice
+        GetPointerType
+        GetPointerInfo
+        GetPointerTouchInfo
+        GetPointerTouchInfoHistory
+        GetPointerFrameTouchInfo
+        GetPointerFrameTouchInfoHistory
+        GetPointerPenInfo
+        GetPointerPenInfoHistory
+        SkipPointerFrameMessages
+        GetPointerDeviceRects
+        EnableMouseInPointer
+        RegisterPointerDeviceNotifications
+        GetWindowFeedbackSetting
+        SetWindowFeedbackSetting
+        IsMouseInPointerEnabled
+        EnableMouseInPointer
+        InitializeTouchInjection
+        InjectTouchInput
 
-	;;
-	;; pwrnotfy.c
-	;;
+        ;;
+        ;; pwrnotfy.c
+        ;;
 
-	RegisterSuspendResumeNotification
-	UnregisterSuspendResumeNotification
+        RegisterSuspendResumeNotification
+        UnregisterSuspendResumeNotification
 
-	;;
-	;; scaling.c
-	;;
+        ;;
+        ;; scaling.c
+        ;;
 
-	GetDpiForSystem
-	GetDpiForWindow
-	GetDpiForMonitor
-	GetScaleFactorForMonitor
-	GetProcessDpiAwareness
-	GetProcessDpiAwarenessInternal
-	GetDpiAwarenessContextForProcess
-	SetProcessDpiAwareness
-	GetThreadDpiAwarenessContext
-	SetThreadDpiAwarenessContext
-	SetProcessDpiAwarenessContext
-	SetProcessDpiAwarenessInternal
-	AdjustWindowRectExForDpi
-	GetAwarenessFromDpiAwarenessContext
-	GetWindowDpiAwarenessContext
-	AreDpiAwarenessContextsEqual
-	IsValidDpiAwarenessContext
-	LogicalToPhysicalPointForPerMonitorDPI
-	PhysicalToLogicalPointForPerMonitorDPI
-	EnableNonClientDpiScaling
-	GetDpiForShellUIComponent
-	GetWindowDpiHostingBehavior
-	GetThreadDpiHostingBehavior
-	SetThreadDpiHostingBehavior
+        GetDpiForSystem
+        GetDpiForWindow
+        GetDpiForMonitor
+        GetScaleFactorForMonitor
+        GetProcessDpiAwareness
+        GetProcessDpiAwarenessInternal
+        GetDpiAwarenessContextForProcess
+        SetProcessDpiAwareness
+        GetThreadDpiAwarenessContext
+        SetThreadDpiAwarenessContext
+        SetProcessDpiAwarenessContext
+        SetProcessDpiAwarenessInternal
+        AdjustWindowRectExForDpi
+        GetAwarenessFromDpiAwarenessContext
+        GetWindowDpiAwarenessContext
+        AreDpiAwarenessContextsEqual
+        IsValidDpiAwarenessContext
+        LogicalToPhysicalPointForPerMonitorDPI
+        PhysicalToLogicalPointForPerMonitorDPI
+        EnableNonClientDpiScaling
+        GetDpiForShellUIComponent
+        GetWindowDpiHostingBehavior
+        GetThreadDpiHostingBehavior
+        SetThreadDpiHostingBehavior
 
-	;;
-	;; sysmetrc.c
-	;;
+        ;;
+        ;; stream.c (api-ms-win-shcore-stream-winrt apiset)
+        ;;
 
-	GetSystemMetricsForDpi
-	SystemParametersInfoForDpi
+        CreateRandomAccessStreamOnFile
+        CreateRandomAccessStreamOverStream
+        CreateStreamOverRandomAccessStream
 
-	;;
-	;; timer.c
-	;;
+        ;;
+        ;; sysmetrc.c
+        ;;
 
-	SetCoalescableTimer
+        GetSystemMetricsForDpi
+        SystemParametersInfoForDpi
 
-	;;
-	;; winmsg.c
-	;;
+        ;;
+        ;; timer.c
+        ;;
 
-	GetMessageA			= Ext_GetMessageA
-	GetMessageW			= Ext_GetMessageW
-	PeekMessageA		= Ext_PeekMessageA
-	PeekMessageW		= Ext_PeekMessageW
-	DefWindowProcA		= Ext_DefWindowProcA
-	DefWindowProcW		= Ext_DefWindowProcW
+        SetCoalescableTimer
+
+        ;;
+        ;; winmsg.c
+        ;;
+
+        GetMessageA                     = Ext_GetMessageA
+        GetMessageW                     = Ext_GetMessageW
+        PeekMessageA            = Ext_PeekMessageA
+        PeekMessageW            = Ext_PeekMessageW
+        DefWindowProcA          = Ext_DefWindowProcA
+        DefWindowProcW          = Ext_DefWindowProcW
