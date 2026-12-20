@@ -37,16 +37,18 @@ git apply 0002-kxdx-d3d11interop-fixes.patch
 git apply 0003-kxmi-coremessaging-datapdf-c4789-fix.patch
 git apply 0004-kxmi-mmdevapi-kxuser-streams.patch
 git apply 0005-kxmi-lnk4104-private-forwarders.patch
+git apply 0006-kxuser-stream-c4133-setfilepointerex-type-fix.patch
 ```
 
 (or `git am <patch>` if you want them as commits). The numbered series is
 regenerated: 0001 carries the ConPTY work only, 0002 the complete (final)
 D3D11 interop, 0003 the CoreMessaging/Windows.Data.Pdf/C4789 round, 0004
-the mmdevapi/stream round, and 0005 the link fix for that round. A tree
-which already has the previously delivered patches applied can skip
-0001-0004 and apply only 0005 - its hunks do not overlap them (the
-attribution correction is already part of the regenerated series; the old
-delivery carried the wrong author name in the new-file headers).
+the mmdevapi/stream round, 0005 the link fix for that round, and 0006 the
+KxUser compile fix for the stream round. A tree which already has the
+previously delivered patches applied can skip 0001-0005 and apply only 0006
+- its hunks do not overlap them (the attribution correction is already part
+of the regenerated series; the old delivery carried the wrong author name
+in the new-file headers).
 
 ### Option 2 - copy the files
 
@@ -59,16 +61,17 @@ the series.
 
 Build the solution with the usual VxKex toolchain (VS2010, Windows 7.1
 SDK; the GitHub Actions workflow builds Debug and Release, x64). After
-applying patch 0005, rebuild and redeploy this binary:
+applying patch 0006, rebuild and redeploy this binary:
 
-- `kx.dll` (KxMi) - the fixed mmdevapi forwarders; nothing else changed in
-  this round.
+- `kxuser` (KxUser) - the fixed `stream.c`; nothing else changed in this
+  round.
 
 ## Testing
 
-1. Debug and Release builds succeed - the `C4789` from the first delivery
-   and the `LNK4104`/`LNK1218` link failure introduced by patch 0004 are
-   both gone.
+1. Debug and Release builds succeed - the `C4789` from the first delivery,
+   the `LNK4104`/`LNK1218` link failure and the `stream.c` `C4133`/`C2220`
+   compile failure (both of the latter two introduced or first reached in
+   the rounds after patch 0004) are gone.
 2. **Zed** starts without the `ActivateAudioInterfaceAsync` dialog; screen
    recording (with the dispatcher queue) works, and the audio loopback
    activation completes - the default render endpoint is activated.

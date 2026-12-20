@@ -13,6 +13,7 @@ The series so far:
 | 0003 | `0003-kxmi-coremessaging-datapdf-c4789-fix.patch` | DispatcherQueue, Windows.Data.Pdf, ConPTY C4789 fix |
 | 0004 | `0004-kxmi-mmdevapi-kxuser-streams.patch` | `ActivateAudioInterfaceAsync`, stream apiset, attribution + docs |
 | 0005 | `0005-kxmi-lnk4104-private-forwarders.patch` | KxMi link fix: mmdevapi entry points exported PRIVATE |
+| 0006 | `0006-kxuser-stream-c4133-setfilepointerex-type-fix.patch` | KxUser compile fix: `stream.c` C4133 (`SetFilePointerEx` out-param type) |
 
 Each patch applies on top of the previous one, in the numbered order.
 
@@ -160,3 +161,35 @@ import library; the runtime exports (and the `mmdevapi.dll -> kx` rewrite
 they serve) are unaffected.
 
 3 files changed: the forwarder fix plus this changelog and the readme.
+
+## Patch 0006 - KxUser compile fix: `stream.c` C4133 / C2220
+
+Both the Debug and the Release builds stopped in the KxUser compile step:
+
+- `stream.c(1570): warning C4133: 'function' : incompatible types - from 'ULARGE_INTEGER *' to 'PLARGE_INTEGER'`
+- `stream.c(1570): error C2220: warning treated as error - no 'object' file generated`
+
+`KxuBackendGetPosition` (the position helper behind the `IRandomAccessStream`
+position property and the seek paths) declared a single `ULARGE_INTEGER`
+variable and passed it, by address, to both:
+
+- `SetFilePointerEx`, whose `lpNewFilePointer` is a `PLARGE_INTEGER`
+  (`LARGE_INTEGER *`), and
+- the COM `IStream::Seek`, whose `plibNewPosition` is a
+  `ULARARGE_INTEGER *`.
+
+The variable's type matched the second call, so the Windows 7.1 SDK
+prototype of `SetFilePointerEx` produced C4133, which the project's `/WX`
+promotes to a hard error. The file had never been type-checked before: every
+earlier build died in an earlier project (KxMi's link step), so this round
+was the first to reach the new `stream.c` translation unit.
+
+The function now keeps one correctly typed variable per API
+(`LARGE_INTEGER NewFilePosition` for `SetFilePointerEx`,
+`ULARGE_INTEGER NewStreamPosition` for `IStream::Seek`). No casts, no union
+punning, and no behavior change: the fixed body was re-verified against
+stub prototypes of both Win7.1 SDK signatures with the incompatible-pointer
+type check enabled (the old body trips it, the new body compiles clean).
+
+3 files changed: `01-Extended DLLs/KxUser/stream.c`, plus this changelog and
+the readme.

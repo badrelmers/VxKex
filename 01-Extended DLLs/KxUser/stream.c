@@ -1553,7 +1553,8 @@ STATIC HRESULT KxuBackendGetPosition(
 	OUT     PULONGLONG              Position)
 {
 	LARGE_INTEGER Distance;
-	ULARGE_INTEGER NewPosition;
+	LARGE_INTEGER NewFilePosition;
+	ULARGE_INTEGER NewStreamPosition;
 	HRESULT Result;
 
 	ASSERT (Backend != NULL);
@@ -1566,21 +1567,27 @@ STATIC HRESULT KxuBackendGetPosition(
 	Distance.QuadPart = 0;
 
 	if (Backend->Type == KxuBackendTypeFile) {
+		// SetFilePointerEx reports the new position through a
+		// LARGE_INTEGER, unlike IStream::Seek which reports through a
+		// ULARGE_INTEGER; keep one correctly typed variable for each.
 		if (!SetFilePointerEx(
-			Backend->u.File, Distance, &NewPosition, FILE_CURRENT)) {
+			Backend->u.File, Distance, &NewFilePosition, FILE_CURRENT)) {
 
 			return HRESULT_FROM_WIN32(GetLastError());
 		}
-	} else {
-		Result = Backend->u.ComStream->lpVtbl->Seek(
-			Backend->u.ComStream, Distance, 1, &NewPosition);
 
-		if (FAILED(Result)) {
-			return Result;
-		}
+		*Position = (ULONGLONG) NewFilePosition.QuadPart;
+		return S_OK;
 	}
 
-	*Position = NewPosition.QuadPart;
+	Result = Backend->u.ComStream->lpVtbl->Seek(
+			Backend->u.ComStream, Distance, 1, &NewStreamPosition);
+
+	if (FAILED(Result)) {
+		return Result;
+	}
+
+	*Position = NewStreamPosition.QuadPart;
 	return S_OK;
 }
 
