@@ -1824,6 +1824,10 @@ STATIC HRESULT STDMETHODCALLTYPE StreamGetRuntimeClassName(
 	// we cannot create a real HSTRING on Windows 7.
 	//
 
+	KexLogWarningEvent(
+			L"IRandomAccessStream::GetRuntimeClassName is not implemented: "
+			L"kxuser stream objects cannot create an HSTRING on Windows 7.");
+
 	return E_NOTIMPL;
 }
 
@@ -3632,6 +3636,12 @@ KXUSERAPI HRESULT WINAPI CreateStreamOverRandomAccessStream(
 		//
 		// This is not a stream produced by this module.
 		//
+
+		KexLogWarningEvent(
+				L"CreateStreamOverRandomAccessStream: the caller passed an "
+				L"IRandomAccessStream which was not created by kxuser. Windows 7 "
+				L"cannot drive a foreign stream implementation synchronously, so "
+				L"the call fails with E_NOTIMPL.");
 
 		return E_NOTIMPL;
 	}

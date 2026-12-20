@@ -78,6 +78,19 @@ STATIC HRESULT STDMETHODCALLTYPE QueryInterface(
 		return S_OK;
 	}
 
+	if (IsEqualIID(RefIID, &IID_IDXGIFactoryMedia)) {
+		//
+		// IDXGIFactoryMedia has a different vtable layout from
+		// IDXGIFactory0..7, so callers receive a dedicated media
+		// proxy object wrapping the same inner factory
+		// (dxgifactorymedia.c).
+		//
+
+		return WrapDXGIFactoryMedia(
+				(IDXGIFactory *) This->InnerFactory1,
+				(PPKXDX_DXGI_MEDIA_FACTORY) Object);
+	}
+
 	Result = IDXGIFactory1_QueryInterface(This->InnerFactory1, RefIID, Object);
 
 	if (FAILED(Result)) {

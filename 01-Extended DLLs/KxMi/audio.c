@@ -517,6 +517,21 @@ STATIC DWORD WINAPI KxmaAudioWorker(
 	// handler.
 	//
 
+	if (FAILED(Result)) {
+		//
+		// The caller receives this HRESULT through the activation
+		// operation; the log entry records why the activation did not
+		// complete (device enumeration failed, or the interface is one
+		// Windows 7 does not support, e.g. IAudioClient2).
+		//
+
+		KexLogWarningEvent(
+				L"ActivateAudioInterfaceAsync: activating the default render "
+				L"endpoint failed.\r\n\r\n"
+				L"HRESULT error code: 0x%08lx",
+				Result);
+	}
+
 	KxmaCompleteOperation(
 		Work->Operation,
 		Work->CompletionHandler,

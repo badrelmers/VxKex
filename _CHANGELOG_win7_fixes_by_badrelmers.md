@@ -14,6 +14,7 @@ The series so far:
 | 0004 | `0004-kxmi-mmdevapi-kxuser-streams.patch` | `ActivateAudioInterfaceAsync`, stream apiset, attribution + docs |
 | 0005 | `0005-kxmi-lnk4104-private-forwarders.patch` | KxMi link fix: mmdevapi entry points exported PRIVATE |
 | 0006 | `0006-kxuser-stream-c4133-setfilepointerex-type-fix.patch` | KxUser compile fix: `stream.c` C4133 (`SetFilePointerEx` out-param type) |
+| 0007 | `0007-kxbase-flsgetvalue2-kxdx-dxgifactorymedia.patch` | Zed/NoteCraft startup: `FlsGetValue2` (KxBase), `IDXGIFactoryMedia` (KxDx), failure-path logging |
 
 Each patch applies on top of the previous one, in the numbered order.
 
@@ -193,3 +194,69 @@ type check enabled (the old body trips it, the new body compiles clean).
 
 3 files changed: `01-Extended DLLs/KxUser/stream.c`, plus this changelog and
 the readme.
+
+## Patch 0007 - FlsGetValue2 (Zed + NoteCraft startup) and IDXGIFactoryMedia (NoteCraft startup)
+
+After patch 0006, both applications started and exited immediately. The
+VxKex log (VxlView) named the causes, and this patch resolves the two which
+are VxKex's to fix.
+
+1. **`Failed to resolve FlsGetValue2 (#0) from kxbase.DLL` - both Zed and
+   NoteCraft** - `FlsGetValue2` is a Windows 8-era kernelbase export (same
+   signature as `FlsGetValue`, but it never touches the calling thread's
+   last error code). The modern UCRT probes it through a **delay-load**
+   import: the application starts, the runtime resolves the import at first
+   use, the resolution against kxbase fails, and the delay-load hook raises
+   an exception which terminates the process - exactly the observed
+   "starts, then exits instantly" behavior. It is implemented in
+   `01-Extended DLLs/KxBase/fls.c` on top of kernel32's `FlsGetValue` with
+   the last error saved and restored (the same implementation adopted by
+   Wine for the same class of failures), and exported from `kxbase.def`.
+2. **`Failed to create DXGI factory: {41E7D1F2-A591-4F7B-A2E5-FA9C843E1C12}`
+   - NoteCraft** - that GUID is `IID_IDXGIFactoryMedia`. Upstream KxDx wraps
+   `IDXGIFactory`..`IDXGIFactory7` in its own proxy object; every other IID
+   is passed through to Windows 7's real `CreateDXGIFactory1`, which answers
+   `E_NOINTERFACE` for the Windows 8.1 media factory. `IDXGIFactoryMedia`
+   is a stand-alone `IUnknown`-based vtable (its two methods are not
+   factory-vtable extensions), so it now gets its own proxy object
+   (`01-Extended DLLs/KxDx/dxgifactorymedia.c`), handed out by
+   `CreateDXGIFactory`/`CreateDXGIFactory1`/`CreateDXGIFactory2` and by
+   `QueryInterface`/`GetParent` on the factory and adapter proxies. The two
+   media methods create swap chains for DirectComposition surface handles,
+   which do not exist on Windows 7: they fail with `E_NOTIMPL` after
+   writing a warning into the VxKex log.
+3. **Exposure of previously silent failure paths** - an audit of every path
+   in the badrelmers modules which returned an error without logging
+   anything. Each of them now writes a warning into the VxKex log (visible
+   in VxlView) before failing:
+   - `CreateStreamOverRandomAccessStream` rejecting a foreign
+     `IRandomAccessStream` (stream.c).
+   - `GetRuntimeClassName` on the stream, dispatcher queue and D3D11
+     interop objects (stream.c, coremessaging.c, d3d11interop.c) - no
+     HSTRING on Windows 7.
+   - The `ActivateAudioInterfaceAsync` worker thread failing to activate
+     the default render endpoint (audio.c) - the reason (enumeration
+     failure or an unsupported interface such as `IAudioClient2`) now lands
+     in the log with the HRESULT, instead of only reaching the caller's
+     completion handler.
+
+Nothing was intentionally hidden before - every `E_NOTIMPL` stub was
+documented in this changelog - but the failures above only reached the
+application and never the log, which made runtime diagnosis guesswork.
+
+4. **Documented, not fixed - imports VxKex cannot currently serve** - the
+   NoteCraft log also shows `D3DKMTChangeSurfacePointer` /
+   `D3DKMTCheckExclusiveOwnerShip` (imported from `gdi32.dll`) and
+   `DwmIsNonClientRenderingEnabled` (imported from `dwmapi.dll`), plus
+   `DrvSwapMultipleBuffers` from `nvoglv64.dll`. VxKex does not redirect
+   `gdi32` or `dwmapi` (they exist on Windows 7 and are not in
+   `KexDll/redirects.h`), so these resolve against the real Windows 7 DLLs
+   and fail. They are warnings as long as the application does not call
+   them; if an application exits with one of them in its log after this
+   patch, that import is being called and needs a redirect plus stubs -
+   send the log excerpt and it will be added to the series.
+
+14 files changed: 2 new (`fls.c`, `dxgifactorymedia.c`), the KxBase
+def/project files, the KxDx project files, `dxgi.c`, `dxgifactory.c`,
+`kxdxp.h`, plus the logging additions in `stream.c`, `coremessaging.c`,
+`audio.c` and `d3d11interop.c`, and this changelog and the readme.

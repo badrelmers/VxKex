@@ -66,7 +66,26 @@ KXDXAPI HRESULT WINAPI CreateDXGIFactory2(
 	// For IDXGIFactory0..7, we will create a COM proxy object.
 	//
 
-	if (CallerRequestsDXGIFactory) {
+	if (IsEqualIID(RefIID, &IID_IDXGIFactoryMedia)) {
+		//
+		// IDXGIFactoryMedia is a separate IUnknown based vtable
+		// (dxgi1_3.h), not an extension of the IDXGIFactory vtable,
+		// so callers receive the dedicated media proxy object
+		// (dxgifactorymedia.c). Windows 7 has no DirectComposition
+		// surface handles, so the two media methods are logged stubs;
+		// callers which only reach the factory methods keep working.
+		//
+
+		IDXGIFactory *InnerFactory;
+
+		Result = CreateDXGIFactory(&IID_IDXGIFactory, (PPVOID) &InnerFactory);
+
+		if (SUCCEEDED(Result)) {
+			Result = WrapDXGIFactoryMedia(
+				InnerFactory, (PPKXDX_DXGI_MEDIA_FACTORY) Factory);
+			SafeRelease(InnerFactory);
+		}
+	} else if (CallerRequestsDXGIFactory) {
 		IDXGIFactory *InnerFactory;
 
 		Result = CreateDXGIFactory(&IID_IDXGIFactory, (PPVOID) &InnerFactory);

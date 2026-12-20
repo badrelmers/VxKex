@@ -200,6 +200,10 @@ STATIC HRESULT STDMETHODCALLTYPE D3D11InteropGetRuntimeClassName(
 	UNREFERENCED_PARAMETER(This);
 	UNREFERENCED_PARAMETER(ClassName);
 
+	KexLogWarningEvent(
+			L"GetRuntimeClassName is not implemented on the D3D11 interop "
+			L"objects: KxDx cannot create an HSTRING on Windows 7.");
+
 	return E_NOTIMPL;
 }
 

@@ -1,0 +1,212 @@
+///////////////////////////////////////////////////////////////////////////////
+//
+// Module Name:
+//
+//     dxgifactorymedia.c
+//
+// Abstract:
+//
+//     Implementation of the IDXGIFactoryMedia COM proxy object.
+//
+//     IDXGIFactoryMedia (dxgi1_3.h, introduced in Windows 8.1) is an
+//     IUnknown based interface with two methods which create swap chains
+//     for DirectComposition surface handles. Its methods do not extend the
+//     IDXGIFactory vtable, so it cannot be served from the proxy factory's
+//     vtable - callers receive this dedicated proxy object instead, whether
+//     they ask for the media factory through CreateDXGIFactory[1/2] or
+//     through QueryInterface/GetParent on the factory or adapter proxies.
+//
+//     NoteCraft (AlienTechSoftware) requests IID_IDXGIFactoryMedia from
+//     CreateDXGIFactory during startup; without this object the call fails
+//     with E_NOINTERFACE and the process exits.
+//
+//     Both media methods need a DirectComposition surface handle, which
+//     does not exist on Windows 7, so they fail with E_NOTIMPL after
+//     writing a warning into the VxKex log (visible in VxlView). Callers
+//     which use the media factory only to reach the factory methods
+//     continue to work normally.
+//
+// Author:
+//
+//     badrelmers (20-Dec-2026)
+//
+// Environment:
+//
+//     Win32 mode
+//
+// Revision History:
+//
+//     badrelmers              20-Dec-2026  Initial creation.
+//
+///////////////////////////////////////////////////////////////////////////////
+
+#include "buildcfg.h"
+#include "kxdxp.h"
+
+///////////////////////////////////////////////////////////////////////////////
+// IDXGIFactoryMedia methods
+///////////////////////////////////////////////////////////////////////////////
+
+STATIC ULONG STDMETHODCALLTYPE MediaFactoryAddRef(
+		IN	PKXDX_DXGI_MEDIA_FACTORY	This);
+
+//
+// IUnknown
+//
+
+STATIC HRESULT STDMETHODCALLTYPE MediaFactoryQueryInterface(
+		IN	PKXDX_DXGI_MEDIA_FACTORY	This,
+		IN	REFIID						RefIID,
+		OUT	PPVOID						Object)
+{
+	*Object = NULL;
+
+	if (IsEqualIID(RefIID, &IID_IUnknown) ||
+			IsEqualIID(RefIID, &IID_IDXGIFactoryMedia)) {
+
+		MediaFactoryAddRef(This);
+		*Object = This;
+		return S_OK;
+	}
+
+	ReportNoInterfaceError(
+		RefIID,
+		E_NOINTERFACE,
+		L"IDXGIFactoryMedia::QueryInterface failed");
+
+	return E_NOINTERFACE;
+}
+
+STATIC ULONG STDMETHODCALLTYPE MediaFactoryAddRef(
+		IN	PKXDX_DXGI_MEDIA_FACTORY	This)
+{
+	return InterlockedIncrement(&This->RefCount);
+}
+
+STATIC ULONG STDMETHODCALLTYPE MediaFactoryRelease(
+		IN	PKXDX_DXGI_MEDIA_FACTORY	This)
+{
+	LONG NewRefCount;
+
+	NewRefCount = InterlockedDecrement(&This->RefCount);
+
+	if (NewRefCount == 0) {
+		SafeRelease(This->InnerFactory1);
+		SafeFree(This);
+	}
+
+	return NewRefCount;
+}
+
+//
+// IDXGIFactoryMedia
+//
+
+STATIC HRESULT STDMETHODCALLTYPE MediaFactoryCreateSwapChainForCompositionSurfaceHandle(
+		IN	PKXDX_DXGI_MEDIA_FACTORY	This,
+		IN	IUnknown					*Device,
+		IN	HANDLE						Surface OPTIONAL,
+		IN	PCDXGI_SWAP_CHAIN_DESC1		Desc,
+		IN	IDXGIOutput					*RestrictToOutput OPTIONAL,
+		OUT	IDXGISwapChain1				**SwapChain)
+{
+	UNREFERENCED_PARAMETER(This);
+	UNREFERENCED_PARAMETER(Device);
+	UNREFERENCED_PARAMETER(Surface);
+	UNREFERENCED_PARAMETER(Desc);
+	UNREFERENCED_PARAMETER(RestrictToOutput);
+	UNREFERENCED_PARAMETER(SwapChain);
+
+	KexLogWarningEvent(
+		L"IDXGIFactoryMedia::CreateSwapChainForCompositionSurfaceHandle is "
+		L"not implemented: DirectComposition surface handles do not exist "
+		L"on Windows 7.");
+
+	return E_NOTIMPL;
+}
+
+//
+// Desc is a DXGI_DECODE_SWAP_CHAIN_DESC* and SwapChain receives an
+// IDXGIDecodeSwapChain* in the real interface; the layouts are not used by
+// this stub, so the pointers are left generic here.
+//
+
+STATIC HRESULT STDMETHODCALLTYPE MediaFactoryCreateDecodeSwapChainForCompositionSurfaceHandle(
+		IN	PKXDX_DXGI_MEDIA_FACTORY	This,
+		IN	IUnknown					*Device,
+		IN	HANDLE						Surface OPTIONAL,
+		IN	PVOID						Desc,
+		IN	IDXGIResource				*YuvDecodeBuffers,
+		IN	IDXGIOutput					*RestrictToOutput OPTIONAL,
+		OUT	PVOID						SwapChain)
+{
+	UNREFERENCED_PARAMETER(This);
+	UNREFERENCED_PARAMETER(Device);
+	UNREFERENCED_PARAMETER(Surface);
+	UNREFERENCED_PARAMETER(Desc);
+	UNREFERENCED_PARAMETER(YuvDecodeBuffers);
+	UNREFERENCED_PARAMETER(RestrictToOutput);
+	UNREFERENCED_PARAMETER(SwapChain);
+
+	KexLogWarningEvent(
+		L"IDXGIFactoryMedia::CreateDecodeSwapChainForCompositionSurfaceHandle "
+		L"is not implemented: DirectComposition surface handles do not "
+		L"exist on Windows 7.");
+
+	return E_NOTIMPL;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// Wrapper creation
+///////////////////////////////////////////////////////////////////////////////
+
+//
+// InnerFactory: an IDXGIFactory (or IDXGIFactory1 obtained through
+// QueryInterface, which takes its own reference here). The caller is
+// responsible for releasing InnerFactory when it is no longer needed.
+//
+// ProxyFactory: outputs an IDXGIFactoryMedia compatible COM proxy object.
+//
+
+HRESULT WrapDXGIFactoryMedia(
+		IN	IDXGIFactory				*InnerFactory,
+		OUT	PPKXDX_DXGI_MEDIA_FACTORY	ProxyFactory)
+{
+	STATIC CONST KXDX_DXGI_MEDIA_FACTORY_VTBL Vtbl = {
+		MediaFactoryQueryInterface,
+		MediaFactoryAddRef,
+		MediaFactoryRelease,
+		MediaFactoryCreateSwapChainForCompositionSurfaceHandle,
+		MediaFactoryCreateDecodeSwapChainForCompositionSurfaceHandle,
+	};
+
+	HRESULT Result;
+	PKXDX_DXGI_MEDIA_FACTORY Proxy;
+
+	*ProxyFactory = NULL;
+	Proxy = SafeAlloc(KXDX_DXGI_MEDIA_FACTORY, 1);
+
+	if (Proxy == NULL) {
+		return E_OUTOFMEMORY;
+	}
+
+	KexRtlZeroMemory(Proxy, sizeof(*Proxy));
+	Proxy->lpVtbl = &Vtbl;
+	Proxy->RefCount = 1;
+
+	Result = IDXGIFactory_QueryInterface(
+		InnerFactory,
+		&IID_IDXGIFactory1,
+		(PPVOID) &Proxy->InnerFactory1);
+
+	// IDXGIFactory1 should always succeed on Win7 even without Platform Update.
+	ASSERT (SUCCEEDED(Result));
+
+	if (FAILED(Result)) {
+		// SafeFree sets Proxy to NULL
+		SafeFree(Proxy);
+	}
+
+	*ProxyFactory = Proxy;
+	return Result;
+}

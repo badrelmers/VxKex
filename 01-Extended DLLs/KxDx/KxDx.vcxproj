@@ -237,6 +237,7 @@
     <ClCompile Include="dxgi.c" />
     <ClCompile Include="dxgiadapter.c" />
     <ClCompile Include="dxgifactory.c" />
+    <ClCompile Include="dxgifactorymedia.c" />
     <ClCompile Include="forwards.c" />
     <ClCompile Include="iid.c" />
     <ClCompile Include="mfplat.c" />

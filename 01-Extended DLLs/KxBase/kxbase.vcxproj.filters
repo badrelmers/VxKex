@@ -32,6 +32,9 @@
     <ClCompile Include="thread.c">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="fls.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="forwards.c">
       <Filter>Source Files</Filter>
     </ClCompile>

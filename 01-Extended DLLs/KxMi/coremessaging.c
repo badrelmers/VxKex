@@ -1128,6 +1128,10 @@ STATIC HRESULT STDMETHODCALLTYPE QueueGetRuntimeClassName(
 	// we cannot create a real HSTRING on Windows 7.
 	//
 
+	KexLogWarningEvent(
+			L"IDispatcherQueue::GetRuntimeClassName is not implemented: the "
+			L"kx dispatcher queue cannot create an HSTRING on Windows 7.");
+
 	return E_NOTIMPL;
 }
 

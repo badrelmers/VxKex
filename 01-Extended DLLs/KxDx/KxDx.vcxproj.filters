@@ -53,6 +53,9 @@
     <ClCompile Include="dxgifactory.c">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="dxgifactorymedia.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="dxgiadapter.c">
       <Filter>Source Files</Filter>
     </ClCompile>

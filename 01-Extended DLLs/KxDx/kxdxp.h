@@ -248,6 +248,68 @@ HRESULT WrapDXGIFactory(
 	OUT	PPKXDX_DXGI_PROXY_FACTORY	ProxyFactory);
 
 //
+// IDXGIFactoryMedia proxy COM object (dxgifactorymedia.c)
+//
+// IDXGIFactoryMedia (dxgi1_3.h, Windows 8.1) is an IUnknown based
+// interface; its methods do not extend the IDXGIFactory vtable, so it
+// cannot be served from the proxy factory's vtable and gets its own
+// proxy type instead. The two media methods are logged stubs, because
+// DirectComposition surface handles do not exist on Windows 7.
+//
+
+typedef struct _KXDX_DXGI_MEDIA_FACTORY *PKXDX_DXGI_MEDIA_FACTORY;
+
+typedef struct {
+	//
+	// IUnknown
+	//
+
+	HRESULT (STDMETHODCALLTYPE *QueryInterface)(
+		IN	PKXDX_DXGI_MEDIA_FACTORY	This,
+		IN	REFIID					RefIID,
+		OUT	PPVOID					Object);
+
+	ULONG (STDMETHODCALLTYPE *AddRef)(
+		IN	PKXDX_DXGI_MEDIA_FACTORY	This);
+
+	ULONG (STDMETHODCALLTYPE *Release)(
+		IN	PKXDX_DXGI_MEDIA_FACTORY	This);
+
+	//
+	// IDXGIFactoryMedia
+	//
+
+	HRESULT (STDMETHODCALLTYPE *CreateSwapChainForCompositionSurfaceHandle)(
+		IN	PKXDX_DXGI_MEDIA_FACTORY	This,
+		IN	IUnknown				*Device,
+		IN	HANDLE					Surface OPTIONAL,
+		IN	PCDXGI_SWAP_CHAIN_DESC1		Desc,
+		IN	IDXGIOutput					*RestrictToOutput OPTIONAL,
+		OUT	IDXGISwapChain1				**SwapChain);
+
+	HRESULT (STDMETHODCALLTYPE *CreateDecodeSwapChainForCompositionSurfaceHandle)(
+		IN	PKXDX_DXGI_MEDIA_FACTORY	This,
+		IN	IUnknown				*Device,
+		IN	HANDLE					Surface OPTIONAL,
+		IN	PVOID					Desc,	// DXGI_DECODE_SWAP_CHAIN_DESC*
+		IN	IDXGIResource				*YuvDecodeBuffers,
+		IN	IDXGIOutput					*RestrictToOutput OPTIONAL,
+		OUT	PVOID					SwapChain);	// IDXGIDecodeSwapChain**
+} TYPEDEF_TYPE_NAME(KXDX_DXGI_MEDIA_FACTORY_VTBL);
+
+typedef struct _KXDX_DXGI_MEDIA_FACTORY {
+	PCKXDX_DXGI_MEDIA_FACTORY_VTBL	lpVtbl;
+
+	IDXGIFactory1					*InnerFactory1;
+
+	LONG						RefCount;
+} TYPEDEF_TYPE_NAME(KXDX_DXGI_MEDIA_FACTORY);
+
+HRESULT WrapDXGIFactoryMedia(
+	IN	IDXGIFactory				*InnerFactory,
+	OUT	PPKXDX_DXGI_MEDIA_FACTORY	ProxyFactory);
+
+//
 // IDXGIAdapter proxy COM object (dxgiadapter.c)
 //
 

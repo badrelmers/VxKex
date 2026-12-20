@@ -58,6 +58,9 @@ EXPORTS
 	SetHandleInformation				= Ext_SetHandleInformation
 	GetFileInformationByHandleEx		= Ext_GetFileInformationByHandleEx
 
+	;; fls.c
+	FlsGetValue2
+
 	;; geoname.c
 	GetUserDefaultGeoName
 
