@@ -12,6 +12,7 @@ The series so far:
 | 0002 | `0002-kxdx-d3d11interop-fixes.patch` | `CreateDirect3D11DeviceFromDXGIDevice` corrections |
 | 0003 | `0003-kxmi-coremessaging-datapdf-c4789-fix.patch` | DispatcherQueue, Windows.Data.Pdf, ConPTY C4789 fix |
 | 0004 | `0004-kxmi-mmdevapi-kxuser-streams.patch` | `ActivateAudioInterfaceAsync`, stream apiset, attribution + docs |
+| 0005 | `0005-kxmi-lnk4104-private-forwarders.patch` | KxMi link fix: mmdevapi entry points exported PRIVATE |
 
 Each patch applies on top of the previous one, in the numbered order.
 
@@ -136,3 +137,26 @@ Three fixes in one patch:
 `01-Extended DLLs/KxUser/KxUser.vcxproj.filters`,
 `_CHANGELOG_win7_fixes_by_badrelmers.md` and
 `_README_win7_fixes_by_badrelmers.md` (both new).
+
+## Patch 0005 - KxMi link fix: LNK4104 / LNK1218 (build failure)
+
+Both the Debug and the Release builds stopped at the KxMi link step:
+
+- `forwards.obj : warning LNK4104: export of symbol 'DllCanUnloadNow' should be PRIVATE`
+- `LINK : error LNK1218: warning treated as error; no output file generated`
+
+`link.exe` keeps a fixed list of well-known DLL entry points
+(`DllCanUnloadNow`, `DllGetClassObject`, `DllRegisterServer`,
+`DllUnregisterServer`, `DllInstall`, ...) which must be exported as `PRIVATE`
+when a module definition file is in use. The three mmdevapi forwarders added
+in patch 0004 exported them without `PRIVATE`, so LNK4104 (an error under the
+project's `/WX` link settings) stopped the build right after the compile
+stage - which is why the same tree had compiled fine in the earlier rounds.
+
+The three pragmas in `01-Extended DLLs/KxMi/forwards.c` now carry `,PRIVATE` -
+the exact pattern upstream already uses in `KxNet/forwards.c` for its
+`winhttp` forwarders. `PRIVATE` only omits the entries from the generated
+import library; the runtime exports (and the `mmdevapi.dll -> kx` rewrite
+they serve) are unaffected.
+
+3 files changed: the forwarder fix plus this changelog and the readme.

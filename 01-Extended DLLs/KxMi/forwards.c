@@ -1046,6 +1046,13 @@
 // list as Windows 10, minus ActivateAudioInterfaceAsync, which is
 // implemented in audio.c). mmdevapi.dll is rewritten to kx in
 // KexDll/redirects.h.
-#pragma comment(linker, "/export:DllCanUnloadNow=mmdevapi.DllCanUnloadNow")
-#pragma comment(linker, "/export:DllGetClassObject=mmdevapi.DllGetClassObject")
-#pragma comment(linker, "/export:DllRegisterServer=mmdevapi.DllRegisterServer")
+// The three COM DLL entry points below are exported PRIVATE because
+// link.exe keeps a fixed list of well-known DLL entry points for
+// which it emits LNK4104 (an error under the project's /WX link
+// settings) when they are exported without PRIVATE while a module
+// definition file is in use. KxNet/forwards.c uses the same pattern
+// for its winhttp forwarders. PRIVATE only omits the entries from
+// the generated import library; the runtime exports are unaffected.
+#pragma comment(linker, "/export:DllCanUnloadNow=mmdevapi.DllCanUnloadNow,PRIVATE")
+#pragma comment(linker, "/export:DllGetClassObject=mmdevapi.DllGetClassObject,PRIVATE")
+#pragma comment(linker, "/export:DllRegisterServer=mmdevapi.DllRegisterServer,PRIVATE")
