@@ -34,3 +34,9 @@ EXPORTS
 
 	;; tbs.c
 	Tbsi_GetDeviceInfo							= Ext_Tbsi_GetDeviceInfo
+
+	;; coremessaging.c
+	CreateDispatcherQueueController					 = Ext_CreateDispatcherQueueController
+
+	;; datapdf.c (windows.data.pdf.dll)
+	PdfCreateRenderer												 = Ext_PdfCreateRenderer

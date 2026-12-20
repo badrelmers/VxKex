@@ -1141,7 +1141,17 @@ KXBASEAPI BOOL WINAPI Ext_CreateProcessA(
 	WCHAR CurrentDirectoryW[MAX_PATH];
 	PWSTR CommandLineW;
 	LPVOID EnvironmentW;
-	STARTUPINFOW StartupInfoW;
+
+	//
+	// The startup info is stored in a STARTUPINFOEXW buffer, not a plain
+	// STARTUPINFOW, because the extended (EXTENDED_STARTUPINFO_PRESENT)
+	// path stores the attribute list pointer in the extra member. Writing
+	// it through a cast into a plain STARTUPINFOW would smash the stack
+	// (detected by the compiler as C4789 in Debug builds).
+	//
+
+	STARTUPINFOEXW StartupInfoExW;
+	LPSTARTUPINFOW StartupInfoW;
 	BOOL Success;
 	BOOL SpawnedWithPseudoConsole;
 
@@ -1155,7 +1165,8 @@ KXBASEAPI BOOL WINAPI Ext_CreateProcessA(
 	//
 
 	EnvironmentW = NULL;
-	StartupInfoW.cb = 0;
+	StartupInfoW = &StartupInfoExW.StartupInfo;
+	StartupInfoW->cb = 0;
 
 	if (ApplicationName != NULL) {
 		if (MultiByteToWideChar(
@@ -1289,13 +1300,10 @@ KXBASEAPI BOOL WINAPI Ext_CreateProcessA(
 	// Convert the STARTUPINFO (either plain or extended).
 	//
 
-	RtlZeroMemory(&StartupInfoW, sizeof(StartupInfoW));
+	RtlZeroMemory(&StartupInfoExW, sizeof(StartupInfoExW));
 
 	if (StartupInfo != NULL && StartupInfo->cb >= sizeof(STARTUPINFOEXA)) {
-		LPSTARTUPINFOEXW StartupInfoExW;
-
-		StartupInfoExW = (LPSTARTUPINFOEXW) &StartupInfoW;
-		StartupInfoExW->StartupInfo.cb = sizeof(STARTUPINFOEXW);
+		StartupInfoExW.StartupInfo.cb = sizeof(STARTUPINFOEXW);
 
 		//
 		// The A and W layouts are identical except for the string fields,
@@ -1304,15 +1312,15 @@ KXBASEAPI BOOL WINAPI Ext_CreateProcessA(
 		//
 
 		RtlCopyMemory(
-			&StartupInfoW,
+			&StartupInfoExW.StartupInfo,
 			StartupInfo,
 			sizeof(STARTUPINFOW));
 
-		((LPSTARTUPINFOEXW) &StartupInfoW)->lpAttributeList =
+		StartupInfoExW.lpAttributeList =
 			((LPSTARTUPINFOEXA) StartupInfo)->lpAttributeList;
 	} else if (StartupInfo != NULL) {
-		RtlCopyMemory(&StartupInfoW, StartupInfo, sizeof(STARTUPINFOW));
-		StartupInfoW.cb = sizeof(STARTUPINFOW);
+		RtlCopyMemory(&StartupInfoExW.StartupInfo, StartupInfo, sizeof(STARTUPINFOW));
+		StartupInfoExW.StartupInfo.cb = sizeof(STARTUPINFOW);
 	}
 
 	Success = ConptyCreateProcessWorker(
@@ -1324,7 +1332,7 @@ KXBASEAPI BOOL WINAPI Ext_CreateProcessA(
 		CreationFlags,
 		EnvironmentW,
 		CurrentDirectory ? CurrentDirectoryW : NULL,
-		StartupInfo != NULL ? &StartupInfoW : NULL,
+		StartupInfo != NULL ? StartupInfoW : NULL,
 		ProcessInformation,
 		&SpawnedWithPseudoConsole);
 

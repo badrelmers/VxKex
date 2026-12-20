@@ -15,6 +15,12 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="coremessaging.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="datapdf.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="dllmain.c">
       <Filter>Source Files</Filter>
     </ClCompile>

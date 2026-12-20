@@ -229,6 +229,8 @@
     </ResourceCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="coremessaging.c" />
+    <ClCompile Include="datapdf.c" />
     <ClCompile Include="dllmain.c" />
     <ClCompile Include="forwards.c" />
     <ClCompile Include="imm.c" />

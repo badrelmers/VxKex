@@ -60,6 +60,13 @@ STATIC CONST UNICODE_STRING DllRedirects[][2] = {
 	DLL_REDIRECT("imm32",										"kx"				)
 	DLL_REDIRECT("tbs",											"kx"				)
 
+	// Windows 8+ WinRT DLLs which do not exist at all on Windows 7. They are
+	// rewritten to kx, which provides the Win32 interop exports which
+	// applications statically import from them (datapdf.c in KxMi). WinRT
+	// activation of their types still goes through KxCom, which fails the
+	// activation gracefully.
+	DLL_REDIRECT("Windows.Data.Pdf",									  "kx"									)
+
 	DLL_REDIRECT("dnsapi",										"kxnet"				)
 	DLL_REDIRECT("winhttp",										"kxnet"				)
 	DLL_REDIRECT("ws2_32",										"kxnet"				)
