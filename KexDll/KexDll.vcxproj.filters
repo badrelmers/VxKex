@@ -101,6 +101,9 @@
     <ClCompile Include="status.c">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="stubapi.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="rtlwoa.c">
       <Filter>Source Files</Filter>
     </ClCompile>

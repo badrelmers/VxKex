@@ -35,6 +35,9 @@
 //     vxiiduu              01-Jul-2026  Update KexLdrFindImageEntryPoint to be
 //                                       robust against 32-bit images in 64-bit
 //                                       processes.
+//     badrelmers              21-Dec-2026  On failed export resolution, try to
+//                                       serve a harmless stub for known Windows
+//                                       8+ exports (stubapi.c) before logging.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -817,6 +820,23 @@ KEXAPI NTSTATUS NTAPI KexLdrGetProcedureAddressEx(
 
 		if (!NT_SUCCESS(Status2)) {
 			RtlInitConstantUnicodeString(&BaseDllName, L"(unknown)");
+		}
+
+		//
+		// The export may be one of the Windows 8+ APIs for which VxKex
+		// keeps a harmless stub (stubapi.c). This is attempted before the
+		// failure is logged, because a served stub means the resolution
+		// succeeds and the caller takes its fallback path without any
+		// warning-worthy failure having occurred.
+		//
+
+		Status2 = KexLdrTryServeW8ExportStub(
+			&BaseDllName,
+			ProcedureName,
+			ProcedureAddress);
+
+		if (NT_SUCCESS(Status2)) {
+			return Status2;
 		}
 
 		KexLogWarningEvent(

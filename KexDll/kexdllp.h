@@ -284,3 +284,13 @@ NTSTATUS VxlpFindOrCreateSourceFunctionIndex(
 NTSTATUS VxlpBuildIndex(
 	IN	VXLHANDLE			LogHandle);
 
+
+//
+// stubapi.c
+//
+
+NTSTATUS KexLdrTryServeW8ExportStub(
+	IN	PCUNICODE_STRING	BaseDllName,
+	IN	PCANSI_STRING		ProcedureName OPTIONAL,
+	IN	PPVOID			ProcedureAddress);
+
