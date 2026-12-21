@@ -16,6 +16,9 @@ The series so far:
 | 0006 | `0006-kxuser-stream-c4133-setfilepointerex-type-fix.patch` | KxUser compile fix: `stream.c` C4133 (`SetFilePointerEx` out-param type) |
 | 0007 | `0007-kxbase-flsgetvalue2-kxdx-dxgifactorymedia.patch` | Zed/NoteCraft startup: `FlsGetValue2` (KxBase), `IDXGIFactoryMedia` (KxDx), failure-path logging |
 | 0008 | `0008-kxdx-assert-hardening-media-factory-qi.patch` | KxDx debug-assert crash (NoteCraft `c0000420` in `kxdx.DLL`) removed; media proxy serves factory IIDs |
+| 0009 | `0009-kexdll-ash-zed-win10-dwrite.patch` | Zed: select the Windows 10 dwrite (dwrw10) for zed.exe (`IDWriteFactory5`) |
+| 0010 | `0010-kexdll-stubapi-w8-exports.patch` | Harmless stubs for the Windows 8+ `gdi32`/`dwmapi` exports probed by the NVIDIA driver |
+| 0011 | `0011-build-marker-mapfiles-ci-artifact.patch` | Build freshness marker 1.2.3.2385, KxDx linker map files, raw x64 CI artifact |
 
 Each patch applies on top of the previous one, in the numbered order.
 
@@ -321,11 +324,115 @@ warning entry in the VxKex log with the HRESULT.
 6 files changed: `dxgifactorymedia.c`, `dxgifactory.c`, `dxgiadapter.c`,
 `opengl.c`, `rptnoint.c`, `dcomp.c`.
 
-The `D3DKMT*` / `DwmIsNonClientRenderingEnabled` imports from the real
-`gdi32` / `dwmapi` are still not stubbed: both current application logs no
-longer show those resolve warnings (the previous run passed beyond them -
-they were optional probes, proven non-fatal), and they do not appear in the
-crash path. They stay documented as known limitations until a log shows
-one of them being called.
+## Patch 0009 - Zed DirectWrite: the Windows 10 dwrite for zed.exe
+
+The round began with the stderr capture of Zed's silent exit:
+
+    thread 'main' (3192) panicked at crates\gpui_platform\src\gpui_platform.rs:68:18:
+    failed to initialize Windows platform: Error creating DirectWriteTextSystem
+    Caused by:
+        No such interface supported (0x80004002)
+
+`DirectWriteTextSystem::new` requests **`IDWriteFactory5`** directly from
+`DWriteCreateFactory` (verified against the gpui repository source), and then
+uses `CreateInMemoryFontFileLoader`, `CreateFontSetBuilder`,
+`CreateFontCollectionFromFontSet`, `IDWriteFontCollection1`, `IDWriteFontFace3`,
+`GetSystemFontFallback` and `TranslateColorGlyphRun` - the complete Windows 10
+1703+ DirectWrite surface. Windows 7's real dwrite.dll answers
+`E_NOINTERFACE` for `IDWriteFactory5`, which is exactly the observed panic.
+
+VxKex already ships a Windows 10 dwrite.dll (02-Prebuilt DLLs, file version
+10.0.17763.168, verified from the PE version resource) and already has the
+machinery to select it per application: `AshSetIsQt6Process` and
+`AshSetIsChromiumProcess` both call
+`AshSelectDWriteImplementation(DWriteWindows10Implementation)`, which installs
+the `DWrite -> dwrw10` DLL rewrite entry. zed.exe loads no Qt6 and no CEF
+DLL, so neither detection fired and the real Windows 7 dwrite.dll was used.
+
+`AshInitialize` (KexDll/ashinit.c) now selects the Windows 10 DWrite
+implementation for `zed.exe`, in the same App-Specific Hack chain which
+already handles node.exe, python.exe and cavalry.exe. The WDDM 2.0 backport
+conflict handling is unchanged (the backport is not installed on the target
+system - the VxKex log reports `WDDM 2.0 installed: FALSE`).
+
+1 file changed: `KexDll/ashinit.c`.
+
+## Patch 0010 - harmless stubs for the Windows 8+ gdi32/dwmapi exports
+
+The NoteCraft log shows the NVIDIA ICD (`nvoglv64.DLL`) probing three
+Windows 8+ exports by name when it initializes:
+
+- `D3DKMTChangeSurfacePointer` from `GDI32.dll`
+- `D3DKMTCheckExclusiveOwnerShip` from `GTI32.dll` (sic - `GDI32.dll`)
+- `DwmIsNonClientRenderingEnabled` from `dwmapi.dll`
+
+Each resolution goes through `KexLdrGetProcedureAddressEx` (kxnt.dll forwards
+`ntdll!LdrGetProcedureAddress` there for every module), fails against the
+real Windows 7 DLLs, and is logged as a warning. These are optional probes -
+NoteCraft continued past them - but they were the last remaining named-import
+warnings in the log, and per this round's instruction ("fix it if it s
+needed") they are now served.
+
+`KexLdrGetProcedureAddressEx` now consults the new
+`KexDll/stubapi.c` table before logging a failed resolution, and returns a
+stub address for those three name/DLL pairs. The stubs are deliberately
+benign and write nothing to any output parameter:
+
+1. **`D3DKMTCheckExclusiveOwnership`** (documented display driver DDI) -
+   returns `FALSE`: per the DDI, TRUE would mean some kernel device object
+   holds an exclusive claim on the display; nothing does here.
+2. **`D3DKMTChangeSurfacePointer`** (documented as "for system use only") -
+   returns `STATUS_NOT_IMPLEMENTED`; the caller takes the same fallback it
+   takes when the export does not resolve at all.
+3. **`DwmIsNonClientRenderingEnabled`** (undocumented dwmapi export) -
+   returns `E_NOTIMPL` without touching the out parameter, so the caller
+   keeps its default present path.
+
+Each served stub writes one information entry into the VxKex log naming the
+export and the DLL it was requested from, and the failed-resolution warning
+no longer appears for these three names.
+
+5 files changed: `KexDll/stubapi.c` (new), `KexDll/kexldr.c` (serve attempt
+before the failure log), `KexDll/kexdllp.h`, `KexDll/KexDll.vcxproj`,
+`KexDll/KexDll.vcxproj.filters`.
+
+## Patch 0011 - build freshness marker, map files, raw x64 CI artifact
+
+The current VxKex log still contains `Failed to create DXGI factory:
+{41E7D1F2-A591-4F7B-A2E5-FA9C843E1C12}`. That event **cannot be produced by
+the patch-0007 code**: the dxcheck harness (scripts run with the real
+`dxgi.c` + `dxgifactorymedia.c` compiled against stub headers, with the real
+Windows 7 dxgi.dll mocked) verifies that `CreateDXGIFactory`,
+`CreateDXGIFactory1` and `CreateDXGIFactory2` asked for
+`IID_IDXGIFactoryMedia` all return `S_OK` and hand out the media proxy, whose
+`QueryInterface` answers the media IID, `IUnknown` and the
+`IDXGIFactory0..7` IIDs; the only code path which logs "Failed to create
+DXGI factory" is the pass-through of an *unknown* IID to the real
+`CreateDXGIFactory1`. Together with the `FlsGetValue2` entry being gone
+(patch 0007's kxbase part *is* active in the same build), the conclusion is
+that the runtime `kxdx.DLL` predates patch 0007 - a stale binary. That also
+explains why the `c0000420` APPCRASH persisted after patch 0008 removed the
+`int 2C` assert sites: the fixed code never ran.
+
+The VxKex build number is a fixed value in `vautogen.ini` (2384) - every
+build of the series reports the same version, so a stale DLL cannot be told
+apart from a fresh one. Three changes:
+
+1. **Build number bumped to `1.2.3.2385`** (`vautogen.ini` +
+   `00-Common Headers/vautogen.h`). After redeploying, VxlView's first line
+   must read `The VxKex version is 1.2.3.2385 (Debug)`. Any log - or any WER
+   APPCRASH fault module - still showing 2384 is naming a stale file.
+2. **KxDx now emits a linker map file** (x64 Debug and Release). A fault
+   offset like `kxdx.DLL+0x43d6` from an APPCRASH report can be resolved to
+   a function name by looking the address up in `kxdx.map`.
+3. **The CI workflow uploads a `VxKex-raw-x64-<Config>-<sha>` artifact**
+   containing the freshly built x64 DLLs, PDBs and map files, taken right
+   after the x64 build (before the Win32 build, so nothing overwrites them).
+   This allows updating a VxKex installation directly from CI outputs
+   instead of relying only on the setup executable.
+
+6 files changed: `01-Development Utilities/vautogen/vautogen.ini`,
+`00-Common Headers/vautogen.h`, `01-Extended DLLs/KxDx/KxDx.vcxproj`,
+`.github/workflows/build.yml`, plus this changelog and the readme.
 
 by badrelmers

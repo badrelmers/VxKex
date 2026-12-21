@@ -31,6 +31,9 @@
 //     vxiiduu              02-Dec-2026  Change Godot ASH to set a flag instead.
 //                                       Vulkan dll blocking moved to ashdetec.c
 //                                       and dllnotif.c
+//     badrelmers              21-Dec-2026  Add Zed ASH: select the Windows 10
+//                                       DWrite for zed.exe (gpui requires
+//                                       IDWriteFactory5).
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -181,6 +184,22 @@ VOID AshInitialize(
 
 		// Do not use Win10 DWrite; I have heard reports it causes "weird" text.
 		Status = AshSelectDWriteImplementation(DWriteNoImplementation);
+		ASSERT (NT_SUCCESS(Status));
+	} else if (AshExeBaseNameIs(L"zed.exe")) {
+		//
+		// APPSPECIFICHACK: Zed's gpui Windows platform requires
+		// IDWriteFactory5 (font sets, in-memory font loading) from
+		// DWriteCreateFactory. Windows 7's dwrite.dll answers
+		// E_NOINTERFACE, and the editor panics during startup with
+		// "failed to initialize Windows platform: Error creating
+		// DirectWriteTextSystem". The Windows 10 DWrite implementation
+		// shipped with VxKex (dwrw10.dll, build 17763) provides the
+		// complete factory surface, the same one VxKex already selects
+		// for Qt6 and Chromium processes.
+		//
+
+		KexLogInformationEvent(L"App-Specific Hack applied for Zed (Windows 10 DWrite)");
+		Status = AshSelectDWriteImplementation(DWriteWindows10Implementation);
 		ASSERT (NT_SUCCESS(Status));
 	} else if (KexRtlCurrentProcessBitness() == 64 &&
 			   AshExeBaseNameIs(L"NieR Replicant ver.1.22474487139.exe")) {

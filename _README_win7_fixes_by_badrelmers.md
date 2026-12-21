@@ -40,6 +40,9 @@ git apply 0005-kxmi-lnk4104-private-forwarders.patch
 git apply 0006-kxuser-stream-c4133-setfilepointerex-type-fix.patch
 git apply 0007-kxbase-flsgetvalue2-kxdx-dxgifactorymedia.patch
 git apply 0008-kxdx-assert-hardening-media-factory-qi.patch
+git apply 0009-kexdll-ash-zed-win10-dwrite.patch
+git apply 0010-kexdll-stubapi-w8-exports.patch
+git apply 0011-build-marker-mapfiles-ci-artifact.patch
 ```
 
 (or `git am <patch>` if you want them as commits). The numbered series is
@@ -47,7 +50,9 @@ regenerated: 0001 carries the ConPTY work only, 0002 the complete (final)
 D3D11 interop, 0003 the CoreMessaging/Windows.Data.Pdf/C4789 round, 0004
 the mmdevapi/stream round, 0005 the link fix for that round, 0006 the
 KxUser compile fix for the stream round, 0007 the FlsGetValue2/media
-factory round, and 0008 the KxDx debug-assert round. A tree which already
+factory round, 0008 the KxDx debug-assert round, 0009 the Zed
+DirectWrite selection round, 0010 the Windows 8+ gdi32/dwmapi stub
+round, and 0011 the build-marker/map-file round. A tree which already
 has the patches up to 0007 applied can skip 0001-0007 and apply only
 0008 - its hunks do not overlap them (the attribution correction is
 already part of the regenerated series; the old delivery carried the
@@ -64,38 +69,65 @@ the series.
 
 Build the solution with the usual VxKex toolchain (VS2010, Windows 7.1
 SDK; the GitHub Actions workflow builds Debug and Release, x64). After
-applying patch 0008, rebuild and redeploy:
-
-- `kxdx.DLL` (KxDx) - **required**: the debug-assert removal (the
-  NoteCraft `c0000420` APPCRASH), the logged failure paths and the media
-  proxy `QueryInterface` change.
-- `kxbase.DLL` (KxBase) - unchanged by 0008, but keep the 0007 state
-  (`FlsGetValue2`), otherwise both applications exit at startup.
-- `kx.dll` (KxMi) and `kxuser` (KxUser) - unchanged behavior, but they
-  carry the new failure-path logging, so redeploy them too (or rebuild
-  everything and redeploy the whole Kex64 directory).
+applying patch 0011, rebuild and **redeploy the whole Kex64 directory**
+(`kxbase`, `kxdx`, `kx`, `kxuser`, `kxcom`, `kxnt`, and KexDll in
+system32). Patch 0011 also bumps the version to **1.2.3.2385** - see the
+verification section below for how to confirm the deployed files are the
+new build (a stale `kxdx.dll` was diagnosed in this round - the evidence
+is in the changelog under patch 0011).
 
 ## Testing
 
-1. Debug and Release builds succeed - the `C4789` from the first delivery,
-   the `LNK4104`/`LNK1218` link failure and the `stream.c` `C4133`/`C2220`
-   compile failure (both of the latter two introduced or first reached in
-   the rounds after patch 0004) are gone.
-2. **Zed** no longer exits at startup: the `Failed to resolve FlsGetValue2
-   (#0) from kxbase.DLL` entry must be gone from the VxKex log. If Zed
-   still exits silently, capture its own diagnostics - see the next
-   section.
-3. **NoteCraft** no longer exits at startup: the `FlsGetValue2` entry is
-gone and the `Failed to create DXGI factory:
-{41E7D1F2-A591-4F7B-A2E5-FA9C843E1C12}` entry is gone (the media factory
-is served now).
-4. **NoteCraft** no longer crashes with `APPCRASH` in `kxdx.DLL`
-   (exception `c0000420`): the debug-assert sites in KxDx are gone. If
-   it now stops on a log entry instead (a `warning:` or `error:` naming
-   a function and an HRESULT), that entry names the next gap to fill.
+1. Debug and Release builds succeed - all compile and link failures from
+   the earlier rounds are gone (0001-0006).
+2. **Verify the deployed build is 1.2.3.2385 first** (see the next
+   section) - a stale binary shows the same symptoms as a broken one.
+3. **Zed**: with patch 0009 the `Error creating DirectWriteTextSystem`
+   panic (Zed requests `IDWriteFactory5` from `DWriteCreateFactory`) is
+   resolved by selecting the Windows 10 dwrite for `zed.exe`. The VxKex
+   log must show `App-Specific Hack applied for Zed (Windows 10 DWrite)`
+   and the mapping of `dwrw10.dll` (instead of `dwrite.dll`), and the
+   `FlsGetValue2` entry stays gone. If Zed then stops elsewhere, capture
+   its stderr (see the Zed diagnostics section below) - the next missing
+   capability is named there.
+4. **NoteCraft**: the `FlsGetValue2` entry is gone and the `Failed to
+   create DXGI factory: {41E7D1F2-A591-4F7B-A2E5-FA9C843E1C12}` entry is
+   **gone** (the media factory is served; if it still appears, the
+   deployed `kxdx.dll` is stale - see the next section). The
+   `D3DKMTChangeSurfacePointer` / `D3DKMTCheckExclusiveOwnerShip` /
+   `DwmIsNonClientRenderingEnabled` resolve warnings are replaced by
+   `Served a stub for the Windows 8+ export ...` information entries
+   (patch 0010).
+5. **NoteCraft** no longer crashes with `APPCRASH` in `kxdx.DLL`
+   (exception `c0000420`): the debug-assert sites were removed in patch
+   0008 - which only takes effect once the new `kxdx.dll` is really
+   deployed. If it crashes again, resolve the new fault offset against
+   `kxdx.map` (the KxDx x64 builds now produce it; the CI uploads it in
+   the `VxKex-raw-x64-...` artifact) and send the function name from the
+   map - it will be fixed directly.
 
 If a loader stops on a different missing import next, send the exact dialog
 text - the series resolves them one import at a time.
+
+## Verifying the deployed build is current
+
+The build number was 2384 for the whole series so far, which made a stale
+DLL indistinguishable from a fresh one. As of patch 0011 the build is
+**1.2.3.2385**. After redeploying:
+
+1. VxlView's first line for every application must read
+   `The VxKex version is 1.2.3.2385 (Debug)`. A log still showing 2384 is
+   running stale DLLs.
+2. A WER APPCRASH fault module must report version `1.2.3.2385`.
+3. The `Failed to create DXGI factory: {41E7D1F2-...}` entry is a second
+   freshness marker: with the patch-0007+ code it cannot occur (machine
+   verified - see the changelog for patch 0011). If it appears, the
+   `kxdx.dll` in `D:\Program Files\VxKex\Kex64` is older than patch 0007.
+4. If a reinstall does not update the files (an in-use DLL can block a
+   copy), update the Kex64 directory directly from the CI artifact
+   `VxKex-raw-x64-Debug-<sha>` (fresh x64 DLLs, PDBs and map files), with
+   no VxKex-enabled application running, or delete the Kex64 directory
+   contents and reinstall.
 
 ## Diagnostics - reading the VxKex log (VxlView)
 
@@ -148,7 +180,7 @@ clean early return (a deliberate version/capability check Zed made).
 Send the stderr text or the log tail and the missing call will be added
 to the series the same way `FlsGetValue2` was.
 
-## Known limitations (patches 0004-0008)
+## Known limitations (patches 0004-0011)
 
 - `ActivateAudioInterfaceAsync` ignores the device interface path (the
   default render endpoint is activated instead) and does not forward the
@@ -174,12 +206,14 @@ to the series the same way `FlsGetValue2` was.
   warning - there is no DirectComposition on Windows 7. `QueryInterface`
   on the proxy serves `IUnknown`, the media IID and (since patch 0008)
   the `IDXGIFactory0..7` IIDs via the normal factory proxy.
-- VxKex does not redirect `gdi32` or `dwmapi`, so Windows 8+ imports of
-  those DLLs (`D3DKMTCheckExclusiveOwnerShip`,
-  `D3DKMTChangeSurfacePointer`, `DwmIsNonClientRenderingEnabled`) fail to
-  resolve against the real Windows 7 DLLs and remain log warnings. If an
-  application needs one of them to run, the series will add the redirect
-  and stubs on request.
+- `gdi32` and `dwmapi` are still not redirected; instead, the three
+  Windows 8+ exports which the NVIDIA driver probes at GL init
+  (`D3DKMTCheckExclusiveOwnerShip`, `D3DKMTChangeSurfacePointer`,
+  `DwmIsNonClientRenderingEnabled`) are served as harmless stubs from the
+  `KexLdrGetProcedureAddressEx` funnel (patch 0010). Each stub returns a
+  benign failure; the probes resolve now and the failure warnings are
+  gone. `DrvSwapMultipleBuffers` (probed from `nvoglv64.dll` itself) is
+  left as-is - it is the driver's own optional export.
 - CoreMessaging's remaining flat exports (`GetDispatcherQueueForCurrentThread`,
   `CreateDispatcherQueueForCurrentThread`) are not implemented: their flat
   signatures are undocumented and no application import of them has been
