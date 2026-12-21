@@ -123,7 +123,10 @@ NTSTATUS KexLdrTryServeW8ExportStub(
 	for (Index = 0; Index < ARRAYSIZE(W8ExportStubs); ++Index) {
 		UNICODE_STRING StubDllName;
 
-		RtlInitConstantUnicodeString(&StubDllName, W8ExportStubs[Index].BaseDllName);
+		// The string comes from a table at runtime, not from a literal, so
+		// RtlInitConstantUnicodeString (for literals only) must not be used
+		// here. RtlInitUnicodeString accepts a PCWSTR and works at runtime.
+		RtlInitUnicodeString(&StubDllName, W8ExportStubs[Index].BaseDllName);
 
 		if (!RtlEqualUnicodeString(BaseDllName, &StubDllName, TRUE)) {
 			continue;
