@@ -157,24 +157,6 @@ jobs:
 
           echo x64 ${{ matrix.configuration }} build successful
 
-      # Upload the raw x64 outputs (DLLs, PDBs and linker .map files) before
-      # the Win32 build runs. The Visual Studio default output directory is
-      # per-configuration and shared across platforms, so the Win32 build
-      # would otherwise overwrite these files. The map files let fault
-      # offsets in WER APPCRASH reports (e.g. kxdx.dll+0x43d6) be resolved
-      # to function names; the raw DLLs let users update a VxKex install
-      # directly and verify the exact build they are running.
-      - name: Upload x64 ${{ matrix.configuration }} raw build outputs
-        uses: actions/upload-artifact@v7
-        with:
-          name: VxKex-raw-x64-${{ matrix.configuration }}-${{ needs.prepare.outputs.file_suffix }}
-          path: |
-            x64/${{ matrix.configuration }}/*.dll
-            x64/${{ matrix.configuration }}/*.pdb
-            x64/${{ matrix.configuration }}/*.map
-          if-no-files-found: warn
-          archive: false
-
       - name: Build Win32 ${{ matrix.configuration }}
         shell: cmd
         run: |
