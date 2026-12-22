@@ -44,6 +44,8 @@ git apply 0009-kexdll-ash-zed-win10-dwrite.patch
 git apply 0010-kexdll-stubapi-w8-exports.patch
 git apply 0011-build-marker-mapfiles-ci-artifact.patch
 git apply 0012-kxdx-wgl-createwindowex-swapchain.patch
+git apply 0013-wgl-diagnostics-round.patch
+git apply 0014-kxdx-wgl-core-profile-version-swapchain-fallback.patch
 ```
 
 (or `git am <patch>` if you want them as commits). The numbered series is
@@ -310,3 +312,25 @@ to the series the same way `FlsGetValue2` was.
   signatures are undocumented and no application import of them has been
   observed. If a loader reports one of them, send the dialog text and it
   will be added.
+
+## Testing after patch 0014 (core profile WGL + swap chain fallback)
+
+1. **NoteCraft**: run `notecraft.exe` as before (no `WGPU_BACKEND` needed).
+   The app's GL backend should now initialize: the VxKex log contains the
+   "driver refused the core profile request without a version ...
+   An OpenGL 4.x core profile context was created instead" entry right
+   after the first `wglCreateContextAttribsARB(major=0, minor=0...)` line,
+   and the window should open and render through the OpenGL driver.
+   If it still fails, send the VxKex log plus `notecraft.log`; the new
+   entries name the exact version that was refused.
+2. **Zed**: keep `GPUI_DISABLE_DIRECT_COMPOSITION=1` set. The swap chain
+   is now served through the legacy Blt-model translation (logged as
+   "Served IDXGIFactory2::CreateSwapChainForHwnd on Windows 7 ...") even
+   when the system DXGI 1.2 runtime refuses the flip model first, and the
+   buffer count is clamped from three to two (logged). The window should
+   open and render through the D3D11 device.
+3. The `Served IID_IDXGIFactoryMedia through the IDXGIFactoryMedia proxy
+   object (WrapDXGIFactoryMedia returned 0x...)` entry now states the
+   wrap HRESULT on every NoteCraft run; the earlier
+   `Failed to create DXGI factory: {41E7D1F2...}` line should be gone
+   (the media proxy is no longer allowed to fail the creation call).

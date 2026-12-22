@@ -21,6 +21,7 @@ The series so far:
 | 0011 | `0011-build-marker-mapfiles-ci-artifact.patch` | Build freshness marker 1.2.3.2385, KxDx linker map files, raw x64 CI artifact |
 | 0012 | `0012-kxdx-wgl-createwindowex-swapchain.patch` | wgl core fallback, WS_EX_NOREDIRECTIONBITMAP strip, Win7 swap chains |
 | 0013 | `0013-wgl-diagnostics-round.patch` | Corrected log12 diagnosis, WGL instrumentation (context creation/make-current/attribs), media factory failure source, kxuser hook marker |
+| 0014 | `0014-kxdx-wgl-core-profile-version-swapchain-fallback.patch` | Core-profile WGL contexts (NoteCraft), CreateSwapChainForHwnd fallback (Zed) |
 
 Each patch applies on top of the previous one, in the numbered order.
 
@@ -638,5 +639,94 @@ the instrumentation which the two remaining failures need.
 `01-Development Utilities/vautogen/vautogen.ini`,
 `00-Common Headers/vautogen.h` (version 2387), plus this changelog and the
 readme.
+
+by badrelmers
+
+## Patch 0014 - core profile WGL contexts (NoteCraft) + CreateSwapChainForHwnd fallback (Zed)
+
+### Diagnosis (from log13, build 2387)
+
+NoteCraft still dies with `Failed to create surface for any enabled backend: {}`
+and Zed (with `GPUI_DISABLE_DIRECT_COMPOSITION=1`) still dies with
+`0x887A0001` after "Creating DirectX resources". Both are now traced end to
+end, from the application's own sources:
+
+1. **NoteCraft 0.0.37 (wgpu 30.0.1 + eframe 0.37) chooses `Backends(GL)` by
+   design.** Its `craft-gpu` start-up module probes DirectX 12 first; the
+   probe enumerates the real DXGI adapters through the KxDx factory proxy
+   and then filters each one through `D3D12CreateDevice`, which is KxDx's
+   stub returning `DXGI_ERROR_UNSUPPORTED` (Windows 7 has no D3D12). With
+   zero DX12 adapters the app falls back to GL only - the earlier
+   `create_factory_media failed: 0x80004002` entry in the app log and the
+   matching `Failed to create DXGI factory: {41E7D1F2...}` entry in the
+   VxKex log are *tolerated* by wgpu (`create_factory_media().ok()`); they
+   are noise, not the cause.
+2. **The fatal call is `wglCreateContextAttribsARB(hdc, NULL,
+   [WGL_CONTEXT_PROFILE_MASK_ARB=0x9126, CORE, FLAGS=0, 0])`.** wgpu's WGL
+   backend asks for a *core profile with no version*. The WGL spec
+   defaults an omitted version to 1.0 and core profiles only exist from
+   3.2, so the NVIDIA ICD correctly refuses it with a NULL context. The
+   GL instance init then fails, the GL backend is dropped from the wgpu
+   instance, `create_surface` has no backend left to try, and eframe exits
+   with exactly the observed empty error map (`{}`).
+   The build 2387 log shows the request as
+   `wglCreateContextAttribsARB(major=0, minor=0, profile=0x00000000,
+   flags=0x00000000...) returned context 0x0` - the profile printed as 0
+   because patch 0013's logging constant was wrong (0x9124 instead of
+   0x9126); the request itself carried CORE.
+3. **Zed's 0x887A0001 comes from `IDXGIFactory2::CreateSwapChainForHwnd`
+   with `DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, BufferCount=3`** (gpui's
+   `create_swap_chain`, reached once DirectComposition is disabled through
+   the environment variable). The real Win7 DXGI runtime cannot serve that
+   request (flip model needs the DXGI 1.2 runtime *and* WDDM 1.2 driver
+   support), and the legacy Blt-model translation could not serve it
+   either, because `IDXGIFactory::CreateSwapChain` (DXGI 1.0) accepts at
+   most **two** buffers with `DXGI_SWAP_EFFECT_DISCARD` - three buffers are
+   answered with `DXGI_ERROR_INVALID_CALL`.
+
+### Changes
+
+1. `KxDx/opengl.c` (`Ext_wglCreateContextAttribsARB`):
+   - `WGL_CONTEXT_PROFILE_MASK_ARB` logging constant corrected to 0x9126.
+   - When the driver refuses a context and the request was for a core
+     profile **without a version**, the trampoline now injects a version:
+     the driver's maximum core version is read from `glGetString
+     (GL_VERSION)` of the context current on the calling thread (the wgpu
+     WGL backend has its legacy context current at this point), and the
+     request is retried with [major, minor] prepended, walking 4.6 down to
+     3.2 until the driver accepts one. Every retry and its outcome is
+     logged.
+2. `KxDx/dxgifactory.c` (`CreateSwapChainForHwnd`): when the system DXGI
+   1.2 runtime (Windows 7 + platform update) refuses the request, the
+   failure is logged with the HRESULT and the call falls back to the
+   legacy Blt-model translation instead of returning the error.
+3. `KxDx/dxgiswapchain.c` (`KxDxCreateSwapChainForHwndOnLegacyFactory`):
+   the legacy `CreateSwapChain` translation clamps `BufferCount` to two
+   (logging the clamp), and a failure of the real
+   `IDXGIFactory::CreateSwapChain` is now logged with the HRESULT and the
+   requested dimensions before it is returned.
+   `IDXGISwapChain1::ResizeBuffers` through the proxy clamps the buffer
+   count to two for the same reason.
+4. `KxDx/dxgi.c` / `KxDx/dxgifactorymedia.c` (diagnostics +
+   robustness): the `IDXGIFactoryMedia` branch of `CreateDXGIFactory2`
+   now logs that the media proxy was served and with which HRESULT, and
+   `WrapDXGIFactoryMedia` no longer fails when the inner
+   `QueryInterface` for `IID_IDXGIFactory1` is refused - the proxy is
+   handed out without the factory interfaces (its media methods remain
+   logged stubs, and `QueryInterface` for factory IIDs then answers
+   `E_NOINTERFACE` through the normal reporting path).
+
+### What to send back after this round
+
+1. NoteCraft: the VxKex log around the new
+   `wglCreateContextAttribsARB` entries - the "driver refused the core
+   profile request without a version ... An OpenGL X.Y core profile
+   context was created instead" line, and whether the window opens.
+2. Zed (still with `GPUI_DISABLE_DIRECT_COMPOSITION=1`): the VxKex log
+   around swap chain creation - "falling back to the legacy Blt-model
+   swap chain translation", the buffer-count clamp entry, and whether the
+   window opens.
+3. The `Served IID_IDXGIFactoryMedia ...` entry: whether it now appears
+   (and with which HRESULT) on a NoteCraft run.
 
 by badrelmers

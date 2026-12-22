@@ -343,8 +343,10 @@ STATIC HRESULT STDMETHODCALLTYPE CreateSwapChainForHwnd(
 	IN	IDXGIOutput								*RestrictToOutput OPTIONAL,
 	OUT	IDXGISwapChain1							**SwapChain)
 {
+	HRESULT Result;
+
 	if (This->NativeOSFactoryLevel >= 2) {
-		return IDXGIFactory2_CreateSwapChainForHwnd(
+		Result = IDXGIFactory2_CreateSwapChainForHwnd(
 			This->InnerFactory2,
 			Device,
 			Window,
@@ -352,6 +354,28 @@ STATIC HRESULT STDMETHODCALLTYPE CreateSwapChainForHwnd(
 			FullscreenDesc,
 			RestrictToOutput,
 			SwapChain);
+
+		if (SUCCEEDED(Result)) {
+			return Result;
+		}
+
+		//
+		// The system DXGI 1.2 runtime (Windows 7 with the platform
+		// update) refused the request. Flip model swap effects, which is
+		// what modern callers ask for, require WDDM 1.2 driver support
+		// which Windows 7 drivers commonly lack, and the runtime answers
+		// with DXGI_ERROR_INVALID_CALL. Zed's renderer (gpui) requests
+		// DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL through this method when it
+		// runs with GPUI_DISABLE_DIRECT_COMPOSITION=1. Instead of
+		// failing, fall back to the legacy Blt-model translation below,
+		// which every Windows 7 driver accepts.
+		//
+
+		KexLogWarningEvent(
+			L"IDXGIFactory2::CreateSwapChainForHwnd on the system DXGI 1.2 "
+			L"runtime failed with 0x%08lx; falling back to the legacy "
+			L"Blt-model swap chain translation.",
+			Result);
 	}
 
 	//

@@ -290,23 +290,51 @@ KXDXAPI CONST GLubyte *WINAPI Ext_glGetStringi(
 // negotiate modern (core profile, versioned) OpenGL contexts through this
 // entry point, and a failure anywhere in that negotiation is invisible in
 // the VxKex log because the ICD function is called directly by the caller
-// after being resolved through wglGetProcAddress. wgpu's WGL backend
-// (NoteCraft) walks a list of versions from 4.6 down to 3.3 and gives up
-// silently when the driver refuses every one of them. Serving this
-// trampoline instead writes the requested attributes and the driver's
-// answer into the log, so that the next NoteCraft log pinpoints exactly
-// which context request fails on a Windows 7 machine.
+// after being resolved through wglGetProcAddress. Serving this trampoline
+// instead writes the requested attributes and the driver's answer into the
+// log, so that the VxKex log pinpoints exactly which context request fails
+// on a Windows 7 machine.
+//
+// The trampoline also repairs a class of requests which conforming drivers
+// must reject: a core profile context with no version in the attribute
+// list. The WGL spec defaults an omitted version to 1.0, and core profiles
+// only exist from 3.2 onwards, so NVIDIA's Windows 7 ICD (and any other
+// conforming driver) answers such a request with a NULL context. wgpu's
+// WGL backend (wgpu 30, which NoteCraft 0.0.37 reaches through eframe and
+// its craft-gpu start-up choices) asks for a core profile without a
+// version, and its whole OpenGL backend then fails to initialize. When
+// such a request is refused, the driver's maximum core version is
+// determined from the GL version string of the context which is current
+// on the calling thread, and versions are injected from that maximum down
+// to 3.2 until the driver accepts one.
 //
 
-#define WGL_CONTEXT_MAJOR_VERSION_ARB		0x2091
-#define WGL_CONTEXT_MINOR_VERSION_ARB		0x2092
-#define WGL_CONTEXT_FLAGS_ARB			0x2094
-#define WGL_CONTEXT_PROFILE_MASK_ARB		0x9124
+#define WGL_CONTEXT_MAJOR_VERSION_ARB           0x2091
+#define WGL_CONTEXT_MINOR_VERSION_ARB           0x2092
+#define WGL_CONTEXT_FLAGS_ARB                   0x2094
+#define WGL_CONTEXT_PROFILE_MASK_ARB            0x9126
+#define WGL_CONTEXT_CORE_PROFILE_BIT_ARB        0x00000001
 
 typedef HGLRC (WINAPI *PFN_WGLCREATECONTEXTATTRIBSARB)(
 	IN	HDC,
 	IN	HGLRC,
 	IN	CONST INT *);
+
+typedef struct _WGL_CORE_VERSION {
+	ULONG Major;
+	ULONG Minor;
+} WGL_CORE_VERSION;
+
+//
+// The core profile versions which are tried, in descending order, when a
+// core profile was requested without a version. Entries above the driver's
+// reported maximum version are skipped.
+//
+
+STATIC CONST WGL_CORE_VERSION CoreVersionLadder[] = {
+	{4, 6}, {4, 5}, {4, 4}, {4, 3}, {4, 2}, {4, 1}, {4, 0},
+	{3, 3}, {3, 2}
+};
 
 KXDXAPI HGLRC WINAPI Ext_wglCreateContextAttribsARB(
 	IN	HDC			DeviceContext,
@@ -319,21 +347,32 @@ KXDXAPI HGLRC WINAPI Ext_wglCreateContextAttribsARB(
 	ULONG MinorVersion;
 	ULONG ProfileMask;
 	ULONG ContextFlags;
+	ULONG Index;
+	ULONG PairCount;
+	INT ModifiedAttribs[72];
+	CONST GLubyte *VersionString;
+	ULONG DriverMajor;
+	ULONG DriverMinor;
+	ULONG Candidate;
 
 	MajorVersion = 0;
 	MinorVersion = 0;
 	ProfileMask = 0;
 	ContextFlags = 0;
+	PairCount = 0;
+	DriverMajor = 4;
+	DriverMinor = 6;
+	Context = NULL;
 
 	//
-	// Decode the attribute list for logging only; the list itself is
-	// passed to the driver unmodified.
+	// Decode the attribute list. The pairs are counted so that the list
+	// can be copied verbatim when a version has to be injected into it.
 	//
 
 	if (AttribList != NULL) {
-		ULONG Index;
-
 		for (Index = 0; AttribList[Index] != 0; Index += 2) {
+			++PairCount;
+
 			switch (AttribList[Index]) {
 			case WGL_CONTEXT_MAJOR_VERSION_ARB:
 				MajorVersion = (ULONG) AttribList[Index + 1];
@@ -374,6 +413,120 @@ KXDXAPI HGLRC WINAPI Ext_wglCreateContextAttribsARB(
 		DeviceContext,
 		ShareContext,
 		AttribList);
+
+	//
+	// If the driver refused the context, and the request was for a core
+	// profile with no version at all, then the request as made asks for a
+	// core profile at the default version 1.0, which core profiles cannot
+	// serve. Repair the request by injecting a version, starting at the
+	// driver's maximum core version, which is read from the GL version
+	// string of the context current on this thread (the caller has one
+	// current at this point if it is initializing its OpenGL backend), and
+	// walking down to 3.2.
+	//
+
+	if (Context == NULL && AttribList != NULL &&
+		(ProfileMask & WGL_CONTEXT_CORE_PROFILE_BIT_ARB) != 0 &&
+		MajorVersion == 0 && MinorVersion == 0 &&
+		PairCount * 2 + 5 <= ARRAYSIZE(ModifiedAttribs)) {
+
+		VersionString = glGetString(GL_VERSION);
+
+		if (VersionString != NULL &&
+			VersionString[0] >= '0' && VersionString[0] <= '9') {
+
+			ULONG ParsedMajor;
+			ULONG ParsedMinor;
+			ULONG Scan;
+
+			ParsedMajor = 0;
+			ParsedMinor = 0;
+			Scan = 0;
+
+			while (VersionString[Scan] >= '0' && VersionString[Scan] <= '9') {
+				ParsedMajor = ParsedMajor * 10 +
+					(ULONG) (VersionString[Scan] - '0');
+				++Scan;
+			}
+
+			if (VersionString[Scan] == '.') {
+				++Scan;
+
+				while (VersionString[Scan] >= '0' &&
+					VersionString[Scan] <= '9') {
+
+					ParsedMinor = ParsedMinor * 10 +
+						(ULONG) (VersionString[Scan] - '0');
+					++Scan;
+				}
+			}
+
+			if (ParsedMajor >= 3 && ParsedMajor <= 8) {
+				DriverMajor = ParsedMajor;
+				DriverMinor = ParsedMinor;
+			}
+		}
+
+		for (Candidate = 0; Candidate < ARRAYSIZE(CoreVersionLadder);
+			++Candidate) {
+
+			ULONG TryMajor;
+			ULONG TryMinor;
+			ULONG CopyIndex;
+
+			TryMajor = CoreVersionLadder[Candidate].Major;
+			TryMinor = CoreVersionLadder[Candidate].Minor;
+
+			if (TryMajor > DriverMajor ||
+				(TryMajor == DriverMajor && TryMinor > DriverMinor)) {
+
+				continue;
+			}
+
+			//
+			// [major, minor, <the caller's attribute list verbatim>, 0]
+			//
+
+			ModifiedAttribs[0] = (INT) WGL_CONTEXT_MAJOR_VERSION_ARB;
+			ModifiedAttribs[1] = (INT) TryMajor;
+			ModifiedAttribs[2] = (INT) WGL_CONTEXT_MINOR_VERSION_ARB;
+			ModifiedAttribs[3] = (INT) TryMinor;
+
+			for (CopyIndex = 0; CopyIndex < PairCount * 2; ++CopyIndex) {
+				ModifiedAttribs[4 + CopyIndex] = AttribList[CopyIndex];
+			}
+
+			ModifiedAttribs[4 + PairCount * 2] = 0;
+
+			Context = ((PFN_WGLCREATECONTEXTATTRIBSARB) Proc)(
+				DeviceContext,
+				ShareContext,
+				ModifiedAttribs);
+
+			if (Context != NULL) {
+				KexLogInformationEvent(
+					L"wglCreateContextAttribsARB: the driver refused the "
+					L"core profile request without a version (the WGL "
+					L"default is 1.0, which core profiles cannot serve). An "
+					L"OpenGL %lu.%lu core profile context was created "
+					L"instead.",
+					TryMajor,
+					TryMinor);
+
+				break;
+			}
+		}
+
+		if (Context == NULL) {
+			KexLogWarningEvent(
+				L"wglCreateContextAttribsARB: the driver refused a core "
+				L"profile context at every version from %lu.%lu down to "
+				L"3.2; the OpenGL backend which requested the context "
+				L"cannot be initialized.",
+				DriverMajor,
+				DriverMinor);
+		}
+	}
 
 	KexLogInformationEvent(
 		L"wglCreateContextAttribsARB(major=%lu, minor=%lu, profile=0x%08lx, "

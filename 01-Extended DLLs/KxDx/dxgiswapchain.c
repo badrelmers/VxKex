@@ -233,6 +233,16 @@ STATIC HRESULT STDMETHODCALLTYPE ResizeBuffers(
 		IN	DXGI_FORMAT			NewFormat,
 		IN	UINT				SwapChainFlags)
 {
+	if (BufferCount > 2) {
+		//
+		// The inner chain is a legacy Blt-model DISCARD chain (see
+		// KxDxCreateSwapChainForHwndOnLegacyFactory), which accepts at most
+		// two buffers; flip model callers resize with three or more.
+		//
+
+		BufferCount = 2;
+	}
+
 	return IDXGISwapChain_ResizeBuffers(
 		This->InnerSwapChain, BufferCount, Width, Height,
 		NewFormat, SwapChainFlags);
@@ -616,10 +626,41 @@ HRESULT KxDxCreateSwapChainForHwndOnLegacyFactory(
 		LegacyDesc.BufferCount = 1;
 	}
 
+	//
+	// The legacy Blt-model IDXGIFactory::CreateSwapChain (DXGI 1.0) accepts
+	// at most two buffers with DXGI_SWAP_EFFECT_DISCARD, while callers
+	// translated here commonly ask for three (Zed's renderer asks for
+	// three). A count above two is rejected with DXGI_ERROR_INVALID_CALL,
+	// so it is clamped to two, which every driver accepts and which costs
+	// one extra buffer at worst.
+	//
+
+	if (LegacyDesc.BufferCount > 2) {
+		KexLogInformationEvent(
+			L"CreateSwapChainForHwnd translation: the caller requested %lu "
+			L"buffers; a legacy DISCARD swap chain accepts at most 2, so "
+			L"the chain is created with 2.",
+			(ULONG) LegacyDesc.BufferCount);
+
+		LegacyDesc.BufferCount = 2;
+	}
+
 	Result = IDXGIFactory1_CreateSwapChain(
 		This->InnerFactory1, Device, &LegacyDesc, &InnerSwapChain);
 
 	if (FAILED(Result)) {
+		KexLogWarningEvent(
+			L"IDXGIFactory::CreateSwapChain failed while translating "
+			L"CreateSwapChainForHwnd for window 0x%p with HRESULT "
+			L"0x%08lx. The caller requested %lux%lu, %lu buffers, "
+			L"format %lu.",
+			Window,
+			Result,
+			Desc->Width,
+			Desc->Height,
+			Desc->BufferCount,
+			Desc->Format);
+
 		return Result;
 	}
 

@@ -84,6 +84,12 @@ KXDXAPI HRESULT WINAPI CreateDXGIFactory2(
 			Result = WrapDXGIFactoryMedia(
 				InnerFactory, (PPKXDX_DXGI_MEDIA_FACTORY) Factory);
 			SafeRelease(InnerFactory);
+
+			KexLogInformationEvent(
+				L"Served IID_IDXGIFactoryMedia through the "
+				L"IDXGIFactoryMedia proxy object (WrapDXGIFactoryMedia "
+				L"returned 0x%08lx).",
+				Result);
 		} else {
 			//
 			// The real dxgi.dll refused to create even the base IDXGIFactory

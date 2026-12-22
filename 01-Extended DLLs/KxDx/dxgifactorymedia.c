@@ -85,11 +85,13 @@ STATIC HRESULT STDMETHODCALLTYPE MediaFactoryQueryInterface(
 	// the same inner factory.
 	//
 
-	for (Index = 0; Index < ARRAYSIZE(SupportedDXGIFactoryIIDs); ++Index) {
-		if (IsEqualIID(RefIID, SupportedDXGIFactoryIIDs[Index])) {
-			return WrapDXGIFactory(
-				(IDXGIFactory *) This->InnerFactory1,
-				(PPKXDX_DXGI_PROXY_FACTORY) Object);
+	if (This->InnerFactory1 != NULL) {
+		for (Index = 0; Index < ARRAYSIZE(SupportedDXGIFactoryIIDs); ++Index) {
+			if (IsEqualIID(RefIID, SupportedDXGIFactoryIIDs[Index])) {
+				return WrapDXGIFactory(
+					(IDXGIFactory *) This->InnerFactory1,
+					(PPKXDX_DXGI_PROXY_FACTORY) Object);
+			}
 		}
 	}
 
@@ -227,23 +229,24 @@ HRESULT WrapDXGIFactoryMedia(
 		//
 		// IDXGIFactory1 was expected to succeed on every Windows 7
 		// installation, but the system DXGI factory refused the
-		// QueryInterface. The failure is logged so that it is visible
-		// in VxlView, and the wrap operation fails cleanly instead of
-		// asserting.
+		// QueryInterface. The proxy is still handed out: its two media
+		// methods are logged stubs either way, and callers which treat
+		// the factory interfaces as optional then keep working. The
+		// factory interfaces themselves are not served from this proxy
+		// (QueryInterface for them answers E_NOINTERFACE, logged below),
+		// because there is no inner factory interface to wrap.
 		//
 
+		Proxy->InnerFactory1 = NULL;
+
 		KexLogWarningEvent(
-			L"Failed to create the IDXGIFactoryMedia proxy object: "
-			L"QueryInterface for IID_IDXGIFactory1 on the system DXGI "
-			L"factory returned 0x%08lx.",
+			L"IDXGIFactoryMedia proxy: QueryInterface for "
+			L"IID_IDXGIFactory1 on the system DXGI factory returned "
+			L"0x%08lx; the proxy is served without the factory "
+			L"interfaces.",
 			Result);
 	}
 
-	if (FAILED(Result)) {
-		// SafeFree sets Proxy to NULL
-		SafeFree(Proxy);
-	}
-
 	*ProxyFactory = Proxy;
-	return Result;
+	return S_OK;
 }
