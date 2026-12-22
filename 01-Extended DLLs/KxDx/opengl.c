@@ -285,6 +285,156 @@ KXDXAPI CONST GLubyte *WINAPI Ext_glGetStringi(
 	return glGetStringi(Name, Index);
 }
 
+//
+// Logging trampoline for the ICD's wglCreateContextAttribsARB. Applications
+// negotiate modern (core profile, versioned) OpenGL contexts through this
+// entry point, and a failure anywhere in that negotiation is invisible in
+// the VxKex log because the ICD function is called directly by the caller
+// after being resolved through wglGetProcAddress. wgpu's WGL backend
+// (NoteCraft) walks a list of versions from 4.6 down to 3.3 and gives up
+// silently when the driver refuses every one of them. Serving this
+// trampoline instead writes the requested attributes and the driver's
+// answer into the log, so that the next NoteCraft log pinpoints exactly
+// which context request fails on a Windows 7 machine.
+//
+
+#define WGL_CONTEXT_MAJOR_VERSION_ARB		0x2091
+#define WGL_CONTEXT_MINOR_VERSION_ARB		0x2092
+#define WGL_CONTEXT_FLAGS_ARB			0x2094
+#define WGL_CONTEXT_PROFILE_MASK_ARB		0x9124
+
+typedef HGLRC (WINAPI *PFN_WGLCREATECONTEXTATTRIBSARB)(
+	IN	HDC,
+	IN	HGLRC,
+	IN	CONST INT *);
+
+KXDXAPI HGLRC WINAPI Ext_wglCreateContextAttribsARB(
+	IN	HDC			DeviceContext,
+	IN	HGLRC			ShareContext,
+	IN	CONST INT		*AttribList)
+{
+	PROC Proc;
+	HGLRC Context;
+	ULONG MajorVersion;
+	ULONG MinorVersion;
+	ULONG ProfileMask;
+	ULONG ContextFlags;
+
+	MajorVersion = 0;
+	MinorVersion = 0;
+	ProfileMask = 0;
+	ContextFlags = 0;
+
+	//
+	// Decode the attribute list for logging only; the list itself is
+	// passed to the driver unmodified.
+	//
+
+	if (AttribList != NULL) {
+		ULONG Index;
+
+		for (Index = 0; AttribList[Index] != 0; Index += 2) {
+			switch (AttribList[Index]) {
+			case WGL_CONTEXT_MAJOR_VERSION_ARB:
+				MajorVersion = (ULONG) AttribList[Index + 1];
+				break;
+			case WGL_CONTEXT_MINOR_VERSION_ARB:
+				MinorVersion = (ULONG) AttribList[Index + 1];
+				break;
+			case WGL_CONTEXT_PROFILE_MASK_ARB:
+				ProfileMask = (ULONG) AttribList[Index + 1];
+				break;
+			case WGL_CONTEXT_FLAGS_ARB:
+				ContextFlags = (ULONG) AttribList[Index + 1];
+				break;
+			}
+		}
+	}
+
+	//
+	// Resolve the real driver function. Note that wglGetProcAddress here
+	// is kxdx.dll's own import from the real opengl32.dll, so no recursion
+	// through Ext_wglGetProcAddress is possible.
+	//
+
+	Proc = wglGetProcAddress("wglCreateContextAttribsARB");
+
+	if (Proc == NULL) {
+		KexLogErrorEvent(
+			L"wglCreateContextAttribsARB could not be resolved from the "
+			L"OpenGL driver, so the versioned context request for "
+			L"OpenGL %lu.%lu cannot be served.",
+			MajorVersion,
+			MinorVersion);
+
+		return NULL;
+	}
+
+	Context = ((PFN_WGLCREATECONTEXTATTRIBSARB) Proc)(
+		DeviceContext,
+		ShareContext,
+		AttribList);
+
+	KexLogInformationEvent(
+		L"wglCreateContextAttribsARB(major=%lu, minor=%lu, profile=0x%08lx, "
+		L"flags=0x%08lx, share=0x%p) returned context 0x%p.",
+		MajorVersion,
+		MinorVersion,
+		ProfileMask,
+		ContextFlags,
+		ShareContext,
+		Context);
+
+	return Context;
+}
+
+//
+// The two core WGL functions below were pure forwarders to the real
+// opengl32.dll until now. Failures inside them are invisible in the VxKex
+// log (an OpenGL backend which cannot create or bind a context just fails
+// with a generic error), so they are interposed in order to write the
+// failure and GetLastError() into the log.
+//
+
+KXDXAPI HGLRC WINAPI Ext_wglCreateContext(
+	IN	HDC			DeviceContext)
+{
+	HGLRC Context;
+
+	Context = wglCreateContext(DeviceContext);
+
+	if (Context == NULL) {
+		KexLogWarningEvent(
+			L"wglCreateContext failed on device context 0x%p. "
+			L"GetLastError() = %lu. The OpenGL backend which requested the "
+			L"context cannot continue.",
+			DeviceContext,
+			GetLastError());
+	}
+
+	return Context;
+}
+
+KXDXAPI BOOL WINAPI Ext_wglMakeCurrent(
+	IN	HDC			DeviceContext,
+	IN	HGLRC			OpenGLContext)
+{
+	BOOL Result;
+
+	Result = wglMakeCurrent(DeviceContext, OpenGLContext);
+
+	if (!Result) {
+		KexLogWarningEvent(
+			L"wglMakeCurrent(device context 0x%p, context 0x%p) failed. "
+			L"GetLastError() = %lu.",
+			DeviceContext,
+			OpenGLContext,
+			GetLastError());
+	}
+
+	return Result;
+}
+
 KXDXAPI PROC WINAPI Ext_wglGetProcAddress(
 	IN	PCSTR	ProcedureName)
 {
@@ -298,7 +448,17 @@ KXDXAPI PROC WINAPI Ext_wglGetProcAddress(
 	if (StringEqualA(ProcedureName, "glGetStringi")) {
 		return (PROC) Ext_glGetStringi;
 	}
-	
+
+	if (StringEqualA(ProcedureName, "wglCreateContextAttribsARB")) {
+		//
+		// Serve the logging trampoline (see Ext_wglCreateContextAttribsARB)
+		// so that context creation attempts and their results are visible
+		// in the VxKex log.
+		//
+
+		return (PROC) Ext_wglCreateContextAttribsARB;
+	}
+
 	ProcedureAddress = wglGetProcAddress(ProcedureName);
 
 	//

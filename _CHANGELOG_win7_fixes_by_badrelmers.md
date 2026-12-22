@@ -19,6 +19,8 @@ The series so far:
 | 0009 | `0009-kexdll-ash-zed-win10-dwrite.patch` | Zed: select the Windows 10 dwrite (dwrw10) for zed.exe (`IDWriteFactory5`) |
 | 0010 | `0010-kexdll-stubapi-w8-exports.patch` | Harmless stubs for the Windows 8+ `gdi32`/`dwmapi` exports probed by the NVIDIA driver |
 | 0011 | `0011-build-marker-mapfiles-ci-artifact.patch` | Build freshness marker 1.2.3.2385, KxDx linker map files, raw x64 CI artifact |
+| 0012 | `0012-kxdx-wgl-createwindowex-swapchain.patch` | wgl core fallback, WS_EX_NOREDIRECTIONBITMAP strip, Win7 swap chains |
+| 0013 | `0013-wgl-diagnostics-round.patch` | Corrected log12 diagnosis, WGL instrumentation (context creation/make-current/attribs), media factory failure source, kxuser hook marker |
 
 Each patch applies on top of the previous one, in the numbered order.
 
@@ -507,14 +509,14 @@ load-bearing:
 The build number is bumped to **1.2.3.2386** so that the deployment of
 this round can be verified (VxlView first line / file version resources).
 
-The log11 round also re-confirmed the patch-0011 finding about the media
-factory entry (`Failed to create DXGI factory: {41E7D1F2-...}`): NoteCraft
-survived it this time (the app continues to the OpenGL backend), but the
-entry still names a `kxdx.dll` older than patch 0007 - with the patch-0007+
-code it cannot be produced. Check the file version of
-`D:\Program Files\VxKex\Kex64\kxdx.dll` after installing: it must read
-1.2.3.2385 (or 2386 after this round). If it does not, replace the Kex64
-directory with freshly built DLLs.
+**Correction (log12 round, 2026-12-22):** the paragraph which used to be
+here claimed that the `Failed to create DXGI factory: {41E7D1F2-...}`
+entry cannot be produced by patch-0007+ code and therefore indicated a
+stale kxdx.dll. That was wrong: the deployed kxdx.dll was verified as
+1.2.3.2386 while the entry still appeared. The GUID is
+`IID_IDXGIFactoryMedia`, the caller is wgpu's tolerated
+`create_factory_media()` probe (see patch 0013 below), and the entry is
+produced by current code. It is not a freshness marker and not a blocker.
 
 11 files changed: `01-Extended DLLs/KxDx/opengl.c` (wgl core function
 fallback), `01-Extended DLLs/KxDx/dxgifactory.c` (Win7
@@ -526,5 +528,115 @@ Ext_CreateWindowExW), `01-Extended DLLs/KxUser/kxuser.def`,
 `KxDx.vcxproj.filters`, `01-Extended DLLs/KxUser/KxUser.vcxproj`,
 `KxUser.vcxproj.filters`, plus `vautogen.ini`/`vautogen.h` (version 2386)
 and this changelog and the readme.
+
+by badrelmers
+
+## Patch 0013 - corrected diagnosis + WGL/adapter instrumentation
+
+This round starts from the user's log12 capture (builds 2386) and corrects
+two conclusions of the log11 round which the new logs disproved, then adds
+the instrumentation which the two remaining failures need.
+
+### Corrections
+
+1. **The `Failed to create DXGI factory: {41E7D1F2-A591-4F7B-A2E5-
+   FA9C843E1C12}` entry is benign and current.** The GUID is
+   `IID_IDXGIFactoryMedia`. The caller is wgpu-hal v30's
+   `DxgiLib::create_factory_media()` (`wgpu-hal/src/auxil/dxgi/factory.rs`),
+   which resolves `CreateDXGIFactory1` from the (rewritten) dxgi.dll - i.e.
+   kxdx - and asks for the media factory. wgpu **tolerates the failure**
+   (`let factory_media = lib_dxgi.create_factory_media().ok();`), so the
+   entry appears in every NoteCraft log regardless of DLL freshness and
+   without affecting the outcome. The earlier "stale kxdx.dll" conclusion
+   built on it was wrong (the deployed kxdx.dll was verified as 2386 while
+   the entry appeared). The patch-0007 media factory work remains useful
+   (it removed a debug-assert crash and serves the factory to callers which
+   need it), but it was never the blocker.
+2. **Zed's 0x80070057 is the raw CreateWindowExW failure.** The observed
+   single-line error ("The parameter is incorrect. (0x80070057)", no
+   context prefix) matches only the context-less `creation_result?` in
+   GPUI's `open_window`: `CreateWindowExW` returning
+   `ERROR_INVALID_PARAMETER` - the signature of `WS_EX_NOREDIRECTIONBITMAP`
+   reaching the real Windows 7 user32. The log12 chain supports it: the
+   last visible entry before the exit is GPUI's UISettings query, and
+   afterwards there is **no** window-procedure/renderer activity at all
+   (WM_NCCREATE never ran: no swap chain entry, no DirectComposition stub
+   entry), so the window was never created. Since the patched
+   `Ext_CreateWindowExW` logs both the strip and (with this patch) its own
+   activation, and neither appears, the `kxuser.dll` loaded in Zed's
+   process is older than patch 0012 - kxdx.dll was verified as 2386, but
+   kxuser.dll was not checked, and an in-use DLL can silently stay behind
+   in an upgrade.
+3. **NoteCraft's empty backend map is the GL backend dying silently.**
+   NoteCraft's start-up probe (craft-gpu `device/windows.rs`) creates a
+   throw-away wgpu instance with `Backends::DX12` and enumerates adapters;
+   wgpu-hal v30's dx12 `Adapter::expose` creates a `D3D12CreateDevice`
+   per adapter, which Windows 7 cannot serve, so the probe finds no usable
+   adapter and the app plans **GL only** (`choose_backends` fallback). The
+   real instance then fails because the WGL backend init dies with no
+   VxKex-visible trace: log11 proved `wglCreateContext` and
+   `wglMakeCurrent` both work (the init reached the extension loading),
+   log12 proved the patch-0012 core-function fallback works (the
+   `Failed to resolve "wglCreateContext" ...` block is gone), yet the
+   backend still dies. The failure must lie in the part of the init which
+   VxKex cannot see today - most plausibly the versioned context
+   negotiation via `wglCreateContextAttribsARB` (wgpu asks for 4.6 down
+   to 3.3 core profiles and gives up if the driver refuses every one).
+
+### Changes (all diagnostic, no behavior change)
+
+1. `KxDx/opengl.c`:
+   - `Ext_wglCreateContext` (new interposition, was a forwarder): logs
+     `wglCreateContext` failures with `GetLastError()`.
+   - `Ext_wglMakeCurrent` (new interposition, was a forwarder): logs
+     `wglMakeCurrent` failures with `GetLastError()`.
+   - `Ext_wglCreateContextAttribsARB` (new logging trampoline): served
+     from `Ext_wglGetProcAddress` for the name
+     `wglCreateContextAttribsARB`. It decodes the attribute list
+     (major/minor version, profile mask, context flags), calls the real
+     driver function (resolved through kxdx's own import, no recursion),
+     and writes one information event per context request together with
+     the returned context handle. A NULL result (or the absence of these
+     entries while the GL backend still dies) marks the exact failing
+     request in the next log.
+   - `KxDx/kxdx.def`: `wglCreateContext = Ext_wglCreateContext` and
+     `wglMakeCurrent = Ext_wglMakeCurrent`; the two forwarders in
+     `KxDx/forwards.c` are disabled, exactly as `wglGetProcAddress`
+     already was.
+2. `KxDx/dxgi.c`: the `IDXGIFactoryMedia` branch of
+   `CreateDXGIFactory2` now logs which inner step failed (the real
+   `CreateDXGIFactory` call vs. the proxy wrap) before the existing
+   `ReportNoInterfaceError`, settling where the observed E_NOINTERFACE
+   arises.
+3. `KxUser/createwnd.c`: `Ext_CreateWindowExW` writes a one-time
+   information event ("KxUser is interposing CreateWindowExW in this
+   process") on its first call, so any future log immediately shows
+   whether the patched kxuser.dll is actually loaded in that process.
+4. `KexDll/stubapi.c`: carries the `RtlInitUnicodeString` correction for
+   the C4090 warning under `/WX` (runtime table strings must not go
+   through `RtlInitConstantUnicodeString`) for anyone who applies the
+   series from a clean checkout in one pass.
+5. Version bumped to **1.2.3.2387**.
+
+### What to send back after this round
+
+1. The VxKex log of one NoteCraft run: the new
+   `wglCreateContextAttribsARB(...)` entries show every version request
+   and the driver's answer; the first `0x0...0000` result (or the total
+   absence of the entries) is the failure point.
+2. `%APPDATA%\NoteCraft\notecraft.log` from a run with `RUST_LOG=debug`
+   set: the app routes wgpu's debug records into its own log, so it
+   contains the literal backend failure text (e.g. "unable to create
+   OpenGL context").
+3. For Zed: whether the `KxUser is interposing CreateWindowExW` marker
+   appears, and whether the window opens once the Kex64 deployment is
+   verified current (kxuser.dll 2387).
+
+11 files changed: `KexDll/stubapi.c`, `01-Extended DLLs/KxDx/opengl.c`,
+`01-Extended DLLs/KxDx/kxdx.def`, `01-Extended DLLs/KxDx/forwards.c`,
+`01-Extended DLLs/KxDx/dxgi.c`, `01-Extended DLLs/KxUser/createwnd.c`,
+`01-Development Utilities/vautogen/vautogen.ini`,
+`00-Common Headers/vautogen.h` (version 2387), plus this changelog and the
+readme.
 
 by badrelmers

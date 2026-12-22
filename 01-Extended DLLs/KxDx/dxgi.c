@@ -84,6 +84,19 @@ KXDXAPI HRESULT WINAPI CreateDXGIFactory2(
 			Result = WrapDXGIFactoryMedia(
 				InnerFactory, (PPKXDX_DXGI_MEDIA_FACTORY) Factory);
 			SafeRelease(InnerFactory);
+		} else {
+			//
+			// The real dxgi.dll refused to create even the base IDXGIFactory
+			// which the media proxy wraps. This should not happen on any
+			// functioning system; the failure is logged with the HRESULT so
+			// that the source of the E_NOINTERFACE which callers report for
+			// IID_IDXGIFactoryMedia is visible in the VxKex log.
+			//
+
+			KexLogWarningEvent(
+				L"Creating the inner IDXGIFactory for the IDXGIFactoryMedia proxy "
+				L"failed with 0x%08lx.",
+				Result);
 		}
 	} else if (CallerRequestsDXGIFactory) {
 		IDXGIFactory *InnerFactory;

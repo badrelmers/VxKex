@@ -43,3 +43,5 @@ EXPORTS
 	;; opengl.c
 	glGetIntegerv		= Ext_glGetIntegerv
 	wglGetProcAddress	= Ext_wglGetProcAddress
+	wglCreateContext	= Ext_wglCreateContext
+	wglMakeCurrent		= Ext_wglMakeCurrent
