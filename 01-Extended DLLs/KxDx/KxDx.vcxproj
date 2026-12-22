@@ -240,6 +240,7 @@
     <ClCompile Include="dxgiadapter.c" />
     <ClCompile Include="dxgifactory.c" />
     <ClCompile Include="dxgifactorymedia.c" />
+    <ClCompile Include="dxgiswapchain.c" />
     <ClCompile Include="forwards.c" />
     <ClCompile Include="iid.c" />
     <ClCompile Include="mfplat.c" />

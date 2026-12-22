@@ -435,4 +435,96 @@ apart from a fresh one. Three changes:
 `00-Common Headers/vautogen.h`, `01-Extended DLLs/KxDx/KxDx.vcxproj`,
 `.github/workflows/build.yml`, plus this changelog and the readme.
 
+## Patch 0012 - wgl core functions, WS_EX_NOREDIRECTIONBITMAP, Win7 swap chains
+
+Both applications fail at window/surface creation, and both failures have
+been verified against the upstream sources of the two renderers:
+
+1. **NoteCraft** (`Wgpu(CreateSurfaceError(...FailedToCreateSurfaceForAnyBackend({})))`)
+   - NoteCraft plans `Backends::DX12 | Backends::GL` on Windows (no Vulkan;
+     `apps/notecraft/src/main.rs`, `planned_backends`). The empty map in
+     the error means **zero backend instances initialized**: DX12 cannot
+     (no d3d12 on Windows 7), and the GL (WGL) backend failed as well.
+   - The WGL backend failure is visible in the VxKex log: `Failed to
+     resolve "wglCreateContext"...` for all twenty core wgl functions.
+     wgpu's WGL loader (`wgpu-hal/src/gles/wgl.rs`,
+     `load_gl_func(name, None)`) resolves **every** WGL function through
+     `wglGetProcAddress`, with no GetProcAddress fallback for the core
+     functions - because on Windows 8+ `wglGetProcAddress` answers for the
+     core wgl functions too. On Windows 7 it does not: the core functions
+     are not served by the ICD, so every request returns NULL and the
+     backend dies. (The `wglGetProcAddress` entries for
+     `wglCreateContextAttribsARB` / `wglGetExtensionsStringARB` resolve
+     fine - the NVIDIA ICD serves them.)
+   - The fix is in `KxDx/opengl.c`: `Ext_wglGetProcAddress` now falls back
+     to `GetProcAddress` on the real `opengl32.dll` (which kxdx.dll always
+     has loaded and already forwards static imports for) when neither the
+     ICD nor KxDx have the function. wgpu's WGL backend then initializes,
+     NoteCraft gets an OpenGL adapter through the NVIDIA ICD, and the GL
+     surface (a plain HWND wrapper in wgpu-hal) is created without GPU
+     work.
+2. **Zed** (`failed to open a window: The parameter is incorrect. (0x80070057)`)
+   - Verified against GPUI (`crates/gpui/src/platform/windows/window.rs`):
+     the window is created with
+     `dwexstyle |= WS_EX_NOREDIRECTIONBITMAP` unless DirectComposition is
+     disabled. `WS_EX_NOREDIRECTIONBITMAP` (0x02000000) is a Windows 8+
+     extended style; Windows 7's user32 rejects it and `CreateWindowExW`
+     fails with `ERROR_INVALID_PARAMETER` = 0x80070057 - the exact
+     observed error.
+   - The fix is in KxUser: `CreateWindowExW` is now implemented by KxUser
+     (`createwnd.c`, `Ext_CreateWindowExW`) instead of forwarded, and it
+     removes `WS_EX_NOREDIRECTIONBITMAP` before calling the real user32
+     implementation (the window then presents through the legacy
+     redirection surface, the only path Windows 7 has). The forwarder for
+     `CreateWindowExW` in `forwards.c` is disabled; `CreateWindowExA`
+     stays forwarded.
+   - Zed's renderer still needs a swap chain. With the environment
+     variable `GPUI_DISABLE_DIRECT_COMPOSITION=1` (read by GPUI's
+     `DirectXRenderer`), Zed uses `IDXGIFactory2::CreateSwapChainForHwnd`
+     instead of the DirectComposition path - which also does not exist on
+     Windows 7. **`dxgifactory.c` now serves `CreateSwapChainForHwnd` on a
+     level-1 factory**: the `DXGI_SWAP_CHAIN_DESC1` is translated into
+     the legacy `DXGI_SWAP_CHAIN_DESC` with
+     `DXGI_SWAP_EFFECT_DISCARD` (Blt model), the chain is created through
+     `IDXGIFactory1::CreateSwapChain`, and the caller receives an
+     `IDXGISwapChain1` proxy object (`dxgiswapchain.c`) whose base methods
+     forward to the legacy chain and whose IDXGISwapChain1-only methods
+     answer with benign values (`Present1` delegates to the base `Present`
+     - the Blt model always presents the whole buffer).
+   - `IID_IDXGISwapChain` (needed by the proxy's QueryInterface) comes
+     from the Windows 7 SDK's `dxgi.h`, which `iid.c` already compiles
+     with `InitGuid.h`.
+
+Required per-application configuration, unchanged by this patch but now
+load-bearing:
+
+- **Zed**: set `GPUI_DISABLE_DIRECT_COMPOSITION=1` (user or system
+  environment). Without it Zed's DComp path is selected and KxDx's
+  DirectComposition stubs decline.
+- **NoteCraft**: no environment variable needed (GL is in its planned
+  backend set); `WGPU_BACKEND=gl` forces GL only if desired.
+
+The build number is bumped to **1.2.3.2386** so that the deployment of
+this round can be verified (VxlView first line / file version resources).
+
+The log11 round also re-confirmed the patch-0011 finding about the media
+factory entry (`Failed to create DXGI factory: {41E7D1F2-...}`): NoteCraft
+survived it this time (the app continues to the OpenGL backend), but the
+entry still names a `kxdx.dll` older than patch 0007 - with the patch-0007+
+code it cannot be produced. Check the file version of
+`D:\Program Files\VxKex\Kex64\kxdx.dll` after installing: it must read
+1.2.3.2385 (or 2386 after this round). If it does not, replace the Kex64
+directory with freshly built DLLs.
+
+11 files changed: `01-Extended DLLs/KxDx/opengl.c` (wgl core function
+fallback), `01-Extended DLLs/KxDx/dxgifactory.c` (Win7
+CreateSwapChainForHwnd), `01-Extended DLLs/KxDx/dxgiswapchain.c` (new,
+IDXGISwapChain1 proxy), `01-Extended DLLs/KxDx/kxdxp.h` (proxy
+declarations), `01-Extended DLLs/KxUser/createwnd.c` (new,
+Ext_CreateWindowExW), `01-Extended DLLs/KxUser/kxuser.def`,
+`01-Extended DLLs/KxUser/forwards.c`, `01-Extended DLLs/KxDx/KxDx.vcxproj`,
+`KxDx.vcxproj.filters`, `01-Extended DLLs/KxUser/KxUser.vcxproj`,
+`KxUser.vcxproj.filters`, plus `vautogen.ini`/`vautogen.h` (version 2386)
+and this changelog and the readme.
+
 by badrelmers

@@ -110,7 +110,9 @@
 #pragma comment(linker, "/EXPORT:CreatePopupMenu=user32.CreatePopupMenu")
 #pragma comment(linker, "/EXPORT:CreateSystemThreads=user32.CreateSystemThreads")
 #pragma comment(linker, "/EXPORT:CreateWindowExA=user32.CreateWindowExA")
-#pragma comment(linker, "/EXPORT:CreateWindowExW=user32.CreateWindowExW")
+// CreateWindowExW is implemented by KxUser (createwnd.c) to strip the
+// Windows 8+ WS_EX_NOREDIRECTIONBITMAP style on Windows 7.
+//#pragma comment(linker, "/EXPORT:CreateWindowExW=user32.CreateWindowExW")
 #pragma comment(linker, "/EXPORT:CreateWindowStationA=user32.CreateWindowStationA")
 #pragma comment(linker, "/EXPORT:CreateWindowStationW=user32.CreateWindowStationW")
 #pragma comment(linker, "/EXPORT:CsrBroadcastSystemMessageExW=user32.CsrBroadcastSystemMessageExW")
@@ -2395,7 +2397,9 @@
 #pragma comment(linker, "/EXPORT:CreatePopupMenu=user32.CreatePopupMenu")
 #pragma comment(linker, "/EXPORT:CreateSystemThreads=user32.CreateSystemThreads")
 #pragma comment(linker, "/EXPORT:CreateWindowExA=user32.CreateWindowExA")
-#pragma comment(linker, "/EXPORT:CreateWindowExW=user32.CreateWindowExW")
+// CreateWindowExW is implemented by KxUser (createwnd.c) to strip the
+// Windows 8+ WS_EX_NOREDIRECTIONBITMAP style on Windows 7.
+//#pragma comment(linker, "/EXPORT:CreateWindowExW=user32.CreateWindowExW")
 #pragma comment(linker, "/EXPORT:CreateWindowStationA=user32.CreateWindowStationA")
 #pragma comment(linker, "/EXPORT:CreateWindowStationW=user32.CreateWindowStationW")
 #pragma comment(linker, "/EXPORT:CsrBroadcastSystemMessageExW=user32.CsrBroadcastSystemMessageExW")

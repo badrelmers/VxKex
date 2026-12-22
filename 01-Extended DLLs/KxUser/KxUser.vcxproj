@@ -244,6 +244,7 @@
     <ClCompile Include="sysmetrc.c" />
     <ClCompile Include="timer.c" />
     <ClCompile Include="winmsg.c" />
+    <ClCompile Include="createwnd.c" />
     <ClCompile Include="stream.c" />
   </ItemGroup>
   <ItemGroup>

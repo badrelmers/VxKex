@@ -310,6 +310,204 @@ HRESULT WrapDXGIFactoryMedia(
 	OUT	PPKXDX_DXGI_MEDIA_FACTORY	ProxyFactory);
 
 //
+// IDXGISwapChain1 proxy COM object (dxgiswapchain.c)
+//
+// Wraps a Windows 7 legacy (Blt model) IDXGISwapChain so that callers of
+// IDXGIFactory2::CreateSwapChainForHwnd receive an IDXGISwapChain1. The
+// IDXGISwapChain base methods forward to the inner chain; the
+// IDXGISwapChain1-only methods answer with benign values.
+//
+
+typedef struct _KXDX_DXGI_PROXY_SWAPCHAIN *PKXDX_DXGI_PROXY_SWAPCHAIN;
+
+typedef struct {
+	//
+	// IUnknown
+	//
+
+	HRESULT (STDMETHODCALLTYPE *QueryInterface)(
+		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
+		IN	REFIID				RefIID,
+		OUT	PPVOID				Object);
+
+	ULONG (STDMETHODCALLTYPE *AddRef)(
+		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This);
+
+	ULONG (STDMETHODCALLTYPE *Release)(
+		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This);
+
+	//
+	// IDXGIObject
+	//
+
+	HRESULT (STDMETHODCALLTYPE *SetPrivateData)(
+		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
+		IN	REFGUID				Name,
+		IN	UINT				DataCb,
+		IN	PCVOID				Data);
+
+	HRESULT (STDMETHODCALLTYPE *SetPrivateDataInterface)(
+		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
+		IN	REFGUID				Name,
+		IN	CONST IUnknown		*Interface OPTIONAL);
+
+	HRESULT (STDMETHODCALLTYPE *GetPrivateData)(
+		IN		PKXDX_DXGI_PROXY_SWAPCHAIN	This,
+		IN		REFGUID				Name,
+		IN OUT	PUINT				DataCb,
+		OUT	PVOID				Data);
+
+	// named SwapChainGetParent to avoid a conflict with GetParent in winuser.h
+	HRESULT (STDMETHODCALLTYPE *SwapChainGetParent)(
+		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
+		IN	REFIID				RefIID,
+		OUT	PPVOID				Parent);
+
+	//
+	// IDXGIDeviceSubObject
+	//
+
+	HRESULT (STDMETHODCALLTYPE *GetDevice)(
+		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
+		IN	REFIID				RefIID,
+		OUT	PPVOID				Device);
+
+	//
+	// IDXGISwapChain
+	//
+
+	HRESULT (STDMETHODCALLTYPE *Present)(
+		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
+		IN	UINT				SyncInterval,
+		IN	UINT				Flags);
+
+	HRESULT (STDMETHODCALLTYPE *GetBuffer)(
+		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
+		IN	UINT				Buffer,
+		IN	REFIID				RefIID,
+		OUT	PPVOID				Surface);
+
+	HRESULT (STDMETHODCALLTYPE *SetFullscreenState)(
+		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
+		IN	BOOL				Fullscreen,
+		IN	IDXGIOutput			*Target OPTIONAL);
+
+	HRESULT (STDMETHODCALLTYPE *GetFullscreenState)(
+		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
+		OUT	PBOOL				Fullscreen OPTIONAL,
+		OUT	IDXGIOutput			**Target OPTIONAL);
+
+	HRESULT (STDMETHODCALLTYPE *GetDesc)(
+		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
+		OUT	DXGI_SWAP_CHAIN_DESC		*Desc);
+
+	HRESULT (STDMETHODCALLTYPE *ResizeBuffers)(
+		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
+		IN	UINT				BufferCount,
+		IN	UINT				Width,
+		IN	UINT				Height,
+		IN	DXGI_FORMAT			NewFormat,
+		IN	UINT				SwapChainFlags);
+
+	HRESULT (STDMETHODCALLTYPE *ResizeTarget)(
+		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
+		IN	CONST DXGI_MODE_DESC		*NewTargetParameters);
+
+	HRESULT (STDMETHODCALLTYPE *GetContainingOutput)(
+		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
+		OUT	IDXGIOutput			**Output);
+
+	HRESULT (STDMETHODCALLTYPE *GetFrameStatistics)(
+		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
+		OUT	DXGI_FRAME_STATISTICS		*Stats);
+
+	HRESULT (STDMETHODCALLTYPE *GetLastPresentCount)(
+		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
+		OUT	PUINT				LastPresentCount);
+
+	//
+	// IDXGISwapChain1
+	//
+
+	HRESULT (STDMETHODCALLTYPE *GetDesc1)(
+		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
+		OUT	DXGI_SWAP_CHAIN_DESC1		*Desc);
+
+	HRESULT (STDMETHODCALLTYPE *GetFullscreenDesc)(
+		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
+		OUT	DXGI_SWAP_CHAIN_FULLSCREEN_DESC	*Desc);
+
+	HRESULT (STDMETHODCALLTYPE *GetHwnd)(
+		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
+		OUT	HWND				*Window);
+
+	HRESULT (STDMETHODCALLTYPE *GetCoreWindow)(
+		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
+		IN	REFIID				RefIID,
+		OUT	PPVOID				CoreWindow);
+
+	HRESULT (STDMETHODCALLTYPE *Present1)(
+		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
+		IN	UINT				SyncInterval,
+		IN	UINT				PresentFlags,
+		IN	CONST DXGI_PRESENT_PARAMETERS	*PresentParameters OPTIONAL);
+
+	BOOL (STDMETHODCALLTYPE *IsTemporaryMonoSupported)(
+		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This);
+
+	HRESULT (STDMETHODCALLTYPE *GetRestrictToOutput)(
+		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
+		OUT	IDXGIOutput			**RestrictToOutput);
+
+	HRESULT (STDMETHODCALLTYPE *SetBackgroundColor)(
+		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
+		IN	CONST DXGI_RGBA			*Color);
+
+	HRESULT (STDMETHODCALLTYPE *GetBackgroundColor)(
+		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
+		OUT	DXGI_RGBA			*Color);
+
+	HRESULT (STDMETHODCALLTYPE *SetRotation)(
+		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
+		IN	DXGI_MODE_ROTATION		Rotation);
+
+	HRESULT (STDMETHODCALLTYPE *GetRotation)(
+		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
+		OUT	DXGI_MODE_ROTATION		*Rotation);
+} TYPEDEF_TYPE_NAME(KXDX_DXGI_PROXY_SWAPCHAIN_VTBL);
+
+typedef struct _KXDX_DXGI_PROXY_SWAPCHAIN {
+	PCKXDX_DXGI_PROXY_SWAPCHAIN_VTBL	lpVtbl;
+
+	IDXGISwapChain					*InnerSwapChain;
+	PKXDX_DXGI_PROXY_FACTORY			Factory;
+
+	HWND						Window;
+	IDXGIOutput					*RestrictToOutput;
+
+	DXGI_RGBA					BackgroundColor;
+	DXGI_MODE_ROTATION				Rotation;
+
+	LONG						RefCount;
+} TYPEDEF_TYPE_NAME(KXDX_DXGI_PROXY_SWAPCHAIN);
+
+HRESULT WrapDXGISwapChain(
+	IN	PKXDX_DXGI_PROXY_FACTORY		Factory,
+	IN	IDXGISwapChain				*InnerSwapChain,
+	IN	HWND					Window,
+	IN	IDXGIOutput				*RestrictToOutput OPTIONAL,
+	OUT	IDXGISwapChain1				**SwapChain);
+
+HRESULT KxDxCreateSwapChainForHwndOnLegacyFactory(
+	IN	PKXDX_DXGI_PROXY_FACTORY		This,
+	IN	IUnknown				*Device,
+	IN	HWND					Window,
+	IN	PCDXGI_SWAP_CHAIN_DESC1			Desc,
+	IN	CONST DXGI_SWAP_CHAIN_FULLSCREEN_DESC	*FullscreenDesc OPTIONAL,
+	IN	IDXGIOutput				*RestrictToOutput OPTIONAL,
+	OUT	IDXGISwapChain1				**SwapChain);
+
+//
 // IDXGIAdapter proxy COM object (dxgiadapter.c)
 //
 

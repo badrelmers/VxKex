@@ -59,6 +59,9 @@
     <ClCompile Include="winmsg.c">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="createwnd.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="msgbox.c">
       <Filter>Source Files</Filter>
     </ClCompile>

@@ -56,6 +56,9 @@
     <ClCompile Include="dxgifactorymedia.c">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="dxgiswapchain.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="dxgiadapter.c">
       <Filter>Source Files</Filter>
     </ClCompile>

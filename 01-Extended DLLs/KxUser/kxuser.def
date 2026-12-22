@@ -129,6 +129,16 @@ EXPORTS
         ;; winmsg.c
         ;;
 
+        ;;
+        ;; createwnd.c
+        ;;
+
+        CreateWindowExW                 = Ext_CreateWindowExW
+
+        ;;
+        ;; winmsg.c
+        ;;
+
         GetMessageA                     = Ext_GetMessageA
         GetMessageW                     = Ext_GetMessageW
         PeekMessageA            = Ext_PeekMessageA

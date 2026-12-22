@@ -312,6 +312,29 @@ KXDXAPI PROC WINAPI Ext_wglGetProcAddress(
 		}
 	}
 
+	if (ProcedureAddress == NULL) {
+		HMODULE OpenGL32Module;
+
+		//
+		// On Windows 8 and later, wglGetProcAddress also answers for the
+		// core wgl* and gl* functions which opengl32.dll exports itself. On
+		// Windows 7 it only answers for the functions served by the ICD, so
+		// every core wgl* request returns NULL. Loaders which resolve all
+		// WGL functions through wglGetProcAddress (wgpu's WGL backend is
+		// one) then fail to bring up their OpenGL backend at all. Serve
+		// the core functions from the real opengl32.dll instead; kxdx.dll
+		// always has it loaded, and the addresses handed out here are the
+		// same ones which the kxdx forwarders give to static importers.
+		//
+
+		OpenGL32Module = GetModuleHandle(L"opengl32.dll");
+
+		if (OpenGL32Module != NULL) {
+			ProcedureAddress = GetProcAddress(
+				OpenGL32Module, ProcedureName);
+		}
+	}
+
 	//
 	// Log if neither us nor the OpenGL ICD have that function.
 	//

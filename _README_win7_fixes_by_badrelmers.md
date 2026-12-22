@@ -43,6 +43,7 @@ git apply 0008-kxdx-assert-hardening-media-factory-qi.patch
 git apply 0009-kexdll-ash-zed-win10-dwrite.patch
 git apply 0010-kexdll-stubapi-w8-exports.patch
 git apply 0011-build-marker-mapfiles-ci-artifact.patch
+git apply 0012-kxdx-wgl-createwindowex-swapchain.patch
 ```
 
 (or `git am <patch>` if you want them as commits). The numbered series is
@@ -52,7 +53,9 @@ the mmdevapi/stream round, 0005 the link fix for that round, 0006 the
 KxUser compile fix for the stream round, 0007 the FlsGetValue2/media
 factory round, 0008 the KxDx debug-assert round, 0009 the Zed
 DirectWrite selection round, 0010 the Windows 8+ gdi32/dwmapi stub
-round, and 0011 the build-marker/map-file round. A tree which already
+round, 0011 the build-marker/map-file round, and 0012 the Zed/NoteCraft
+window-and-surface round (wgl core functions, WS_EX_NOREDIRECTIONBITMAP,
+Win7 swap chains for CreateSwapChainForHwnd). A tree which already
 has the patches up to 0007 applied can skip 0001-0007 and apply only
 0008 - its hunks do not overlap them (the attribution correction is
 already part of the regenerated series; the old delivery carried the
@@ -71,7 +74,7 @@ Build the solution with the usual VxKex toolchain (VS2010, Windows 7.1
 SDK; the GitHub Actions workflow builds Debug and Release, x64). After
 applying patch 0011, rebuild and **redeploy the whole Kex64 directory**
 (`kxbase`, `kxdx`, `kx`, `kxuser`, `kxcom`, `kxnt`, and KexDll in
-system32). Patch 0011 also bumps the version to **1.2.3.2385** - see the
+system32). Patch 0012 bumps the version to **1.2.3.2386** - see the
 verification section below for how to confirm the deployed files are the
 new build (a stale `kxdx.dll` was diagnosed in this round - the evidence
 is in the changelog under patch 0011).
@@ -108,6 +111,29 @@ is in the changelog under patch 0011).
 
 If a loader stops on a different missing import next, send the exact dialog
 text - the series resolves them one import at a time.
+
+## Testing after patch 0012 (Zed and NoteCraft round)
+
+1. Redeploy and verify the version markers first (see the previous
+   section; the build is now **1.2.3.2386**). The stale-kxdx symptom from
+   the patch-0011 notes (the `Failed to create DXGI factory:
+   {41E7D1F2-...}` entry) is worth eliminating before judging this round:
+   check that `D:\Program Files\VxKex\Kex64\kxdx.dll` reports file
+   version 2385/2386.
+2. **NoteCraft**: run it. The VxKex log must no longer contain the
+   `Failed to resolve "wglCreateContext" ...` block (the core wgl
+   functions now resolve from opengl32.dll through
+   `Ext_wglGetProcAddress`), and NoteCraft should open its window
+   (rendered through the NVIDIA OpenGL driver). `WGPU_BACKEND=gl` forces
+   the GL backend only if you want to exclude DX12 attempts from the
+   log.
+3. **Zed**: set the user (or system) environment variable
+   `GPUI_DISABLE_DIRECT_COMPOSITION=1`, then run Zed. The VxKex log must
+   show one `CreateWindowExW: removed the Windows 8+ extended style
+   WS_EX_NOREDIRECTIONBITMAP ...` information entry (kxuser) and one
+   `Served IDXGIFactory2::CreateSwapChainForHwnd on Windows 7 ...`
+   information entry (kxdx) per window. If Zed stops elsewhere, capture
+   its stderr the usual way and send the text.
 
 ## Verifying the deployed build is current
 

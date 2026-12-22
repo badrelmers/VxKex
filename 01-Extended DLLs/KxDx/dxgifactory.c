@@ -354,8 +354,22 @@ STATIC HRESULT STDMETHODCALLTYPE CreateSwapChainForHwnd(
 			SwapChain);
 	}
 
-	KexLogUnimplementedFunctionEvent();
-	return E_NOTIMPL;
+	//
+	// Windows 7 has no IDXGIFactory2 and no flip model swap chains. The
+	// request is translated into a legacy Blt-model swap chain created
+	// through IDXGIFactory1::CreateSwapChain, wrapped in an IDXGISwapChain1
+	// proxy object (dxgiswapchain.c) so that the caller still receives the
+	// interface it asked for.
+	//
+
+	return KxDxCreateSwapChainForHwndOnLegacyFactory(
+		This,
+		Device,
+		Window,
+		Desc,
+		FullscreenDesc,
+		RestrictToOutput,
+		SwapChain);
 }
 
 STATIC HRESULT STDMETHODCALLTYPE CreateSwapChainForCoreWindow(
