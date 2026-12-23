@@ -446,3 +446,26 @@ patch 0015 is deployed later, the overlay copy is simply replaced by it.
    property sheet and the VxKex Loader options panel; with it enabled
    (checked), the stub is bypassed and the log entry from step 3
    disappears, reproducing the pre-0016 behavior.
+
+## Testing after patch 0017 (the ConPTY agent finally shipped)
+
+The log18 round proved that patch 0001's agent executable was built by CI
+but never packaged: `makesfx.bat` did not list `KexConPTY.exe`, so the
+setup archive never carried it, and `CreatePseudoConsole` failed with
+`error 2` (file not found) when it tried to spawn
+`<VxKex dir>\KexConPTY.exe` - which made Zed's terminal creation crash.
+
+1. Rebuild; the SFX step now packs the agent (and the raw x64 CI artifact
+   carries `KexConPTY.exe` as well, for direct drop-in updates).
+2. Install from the new setup executable and verify that
+   `KexConPTY.exe` is present in the VxKex installation directory root
+   (`D:\Program Files\VxKex\KexConPTY.exe`), not in `Kex64`.
+3. Start Zed with VxKex enabled and open the integrated terminal: the
+   log18 `Failed to start the ConPTY agent ... error 2` entry must be
+   gone, and the terminal pane must show a working shell. The
+   `powershell.exe -NonInteractive -NoProfile -Command "Set-Location ...;
+   & zed.exe --printenv"` process which also appears in the log is Zed's
+   environment probing (it re-executes itself under the default shell to
+   collect a login-shell environment; it is unrelated to the terminal
+   shell setting), and `Zed.exe --crash-handler <dir>` is Zed's standby
+   crash-handler process - both are expected and harmless.

@@ -24,6 +24,7 @@ The series so far:
 | 0014 | `0014-kxdx-wgl-core-profile-version-swapchain-fallback.patch` | Core-profile WGL contexts (NoteCraft), CreateSwapChainForHwnd fallback (Zed) |
 | 0015 | `0015-kxdx-legacy-swapchain-flags-fix-v2.patch` | Zed 0x887A0001 root cause: the legacy translation passed an uninitialized `Flags` field; KxDx build marker banner; v2: clean `git apply` + C4273 compile fix |
 | 0016 | `0016-kxcom-dmanip.patch` | Direct Manipulation COM classes served inside KxCom (Zed `REGDB_E_CLASSNOTREG` at window creation); `Disable Direct Manipulation` configuration switch |
+| 0017 | `0017-build-ship-kexconpty-agent.patch` | The build/packaging fix: KexConPTY.exe was never copied into the setup archive; ship it in Core32/Core64 and add the exes to the raw CI artifact |
 
 Each patch applies on top of the previous one, in the numbered order.
 
@@ -906,5 +907,59 @@ effect on the in-process serving.
 `KexShlEx/gui.c`, `KexShlEx/KexShlEx.rc`, `KexShlEx/resource.h`,
 `VxKexLdr/gui.c`, `VxKexLdr/VxKexLdr.rc`, `VxKexLdr/resource.h`, plus
 this changelog and the readme.
+
+## Patch 0017 - the ConPTY agent was never shipped by the build
+
+The log18 round (Zed with `conpty.dll` deleted, still crashing) pinpointed
+it: `KxBase\conpty.c:689 (CreatePseudoConsole)] Failed to start the ConPTY
+agent (D:\Program Files\VxKex\KexConPTY.exe): error 2` - ERROR_FILE_NOT_FOUND.
+The native ConPTY implementation from patch 0001 tried to spawn its agent
+process and the agent does not exist anywhere on the machine.
+
+The chain of events, verified against the workflow and the SFX packaging:
+
+1. The `KexConPTY` project IS registered in `VxKex.sln` with `Build.0`
+   enabled for all four configurations, so the CI builds
+   `x64\<Config>\KexConPTY.exe` and `<Config>\KexConPTY.exe` correctly.
+2. But the setup archive is assembled by
+   `01-Development Utilities\7zSfx\makesfx.bat`, which enumerates every
+   file that goes into `Archive\Core32` / `Archive\Core64` - and
+   `KexConPTY.exe` is not in that list. The built exe existed only in the
+   CI workspace and was thrown away.
+3. The raw x64 CI artifact (patch 0011) globs `*.dll`, `*.pdb`, `*.map` -
+   no `*.exe` - so the agent was not even recoverable from CI outputs.
+4. `KexSetup` moves `Core64\*` into the VxKex installation directory
+   (KexDir) root, which is exactly where `ConptyGetAgentPath` looks for
+   `KexDir\KexConPTY.exe`; with nothing packaged, nothing was installed,
+   and `CreatePseudoConsole` failed with `HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)`
+   (0x80070002). Zed treats a ConPTY failure at terminal creation as
+   fatal - the log shows Zed's crash handler walking the panic stack right
+   after the failed spawn (`SymFromInlineContextW` resolution failures:
+   Windows 7's dbghelp.dll predates that export), and the `--crash-handler`
+   child process waiting on the dead main process.
+
+The fix is two lines of packaging plus one glob:
+
+- `makesfx.bat` now copies `KexConPTY.exe` into `Archive\Core32` and
+  `Archive\Core64` (and its PDB in the Debug blocks), so the agent is
+  installed into KexDir by `KexSetup` like `KexCfg.exe` / `VxlView.exe` /
+  `VxKexLdr.exe`. On a 64-bit OS the 64-bit agent from `Core64` lands in
+  KexDir; the 32-bit agent is installed the same way on a 32-bit OS. A
+  32-bit VxKex application under WOW64 spawns the 64-bit agent from KexDir
+  without problems (the console API crossing is bitness-agnostic).
+- The workflow's raw x64 artifact now also uploads `*.exe`, so
+  `KexConPTY.exe` can be dropped into an existing installation directly
+  (into the VxKex installation directory root, not into Kex64).
+
+The two other processes seen in the log18 round are expected and not
+failures: `Zed.exe --crash-handler <dir>` is the standby crash-handler
+process Zed starts with itself, and `powershell.exe -NonInteractive
+-NoProfile -Command "Set-Location D:\Users\badr; & Zed.exe --printenv"`
+is Zed's environment probing - it re-executes itself under the default
+shell to collect the environment a login shell would provide; the terminal
+shell setting does not affect it.
+
+2 files changed: `01-Development Utilities\7zSfx\makesfx.bat`,
+`.github/workflows/build.yml`, plus this changelog and the readme.
 
 by badrelmers

@@ -49,6 +49,7 @@ copy ..\..\%DBGREL%\KexShlEx.dll Archive\Core32\ >nul
 copy ..\..\%DBGREL%\KexCfg.exe Archive\Core32\ >nul
 copy ..\..\%DBGREL%\VxlView.exe Archive\Core32\ >nul
 copy ..\..\%DBGREL%\VxKexLdr.exe Archive\Core32\ >nul
+copy ..\..\%DBGREL%\KexConPTY.exe Archive\Core32\ >nul
 
 REM
 REM 32-bit Extension
@@ -75,6 +76,7 @@ copy ..\..\x64\%DBGREL%\KexShlEx.dll Archive\Core64\ >nul
 copy ..\..\x64\%DBGREL%\KexCfg.exe Archive\Core64\ >nul
 copy ..\..\x64\%DBGREL%\VxlView.exe Archive\Core64\ >nul
 copy ..\..\x64\%DBGREL%\VxKexLdr.exe Archive\Core64\ >nul
+copy ..\..\x64\%DBGREL%\KexConPTY.exe Archive\Core64\ >nul
 
 REM
 REM 64-bit Extension
@@ -112,6 +114,7 @@ if %DBGREL%==Debug (
 	copy ..\..\%DBGREL%\KexCfg.pdb Archive\Core32\ >nul
 	copy ..\..\%DBGREL%\VxlView.pdb Archive\Core32\ >nul
 	copy ..\..\%DBGREL%\VxKexLdr.pdb Archive\Core32\ >nul
+copy ..\..\%DBGREL%\KexConPTY.pdb Archive\Core32\ >nul
 
 	copy ..\..\%DBGREL%\KxAdvapi.pdb Archive\Kex32\ >nul
 	copy ..\..\%DBGREL%\KxBase.pdb Archive\Kex32\ >nul
@@ -130,6 +133,7 @@ if %DBGREL%==Debug (
 	copy ..\..\x64\%DBGREL%\KexCfg.pdb Archive\Core64\ >nul
 	copy ..\..\x64\%DBGREL%\VxlView.pdb Archive\Core64\ >nul
 	copy ..\..\x64\%DBGREL%\VxKexLdr.pdb Archive\Core64\ >nul
+copy ..\..\x64\%DBGREL%\KexConPTY.pdb Archive\Core64\ >nul
 
 	copy ..\..\x64\%DBGREL%\KxAdvapi.pdb Archive\Kex64\ >nul
 	copy ..\..\x64\%DBGREL%\KxBase.pdb Archive\Kex64\ >nul
