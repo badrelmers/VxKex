@@ -22,6 +22,7 @@ The series so far:
 | 0012 | `0012-kxdx-wgl-createwindowex-swapchain.patch` | wgl core fallback, WS_EX_NOREDIRECTIONBITMAP strip, Win7 swap chains |
 | 0013 | `0013-wgl-diagnostics-round.patch` | Corrected log12 diagnosis, WGL instrumentation (context creation/make-current/attribs), media factory failure source, kxuser hook marker |
 | 0014 | `0014-kxdx-wgl-core-profile-version-swapchain-fallback.patch` | Core-profile WGL contexts (NoteCraft), CreateSwapChainForHwnd fallback (Zed) |
+| 0015 | `0015-kxdx-legacy-swapchain-flags-fix-v2.patch` | Zed 0x887A0001 root cause: the legacy translation passed an uninitialized `Flags` field; KxDx build marker banner; v2: clean `git apply` + C4273 compile fix |
 
 Each patch applies on top of the previous one, in the numbered order.
 
@@ -530,7 +531,6 @@ Ext_CreateWindowExW), `01-Extended DLLs/KxUser/kxuser.def`,
 `KxUser.vcxproj.filters`, plus `vautogen.ini`/`vautogen.h` (version 2386)
 and this changelog and the readme.
 
-by badrelmers
 
 ## Patch 0013 - corrected diagnosis + WGL/adapter instrumentation
 
@@ -728,5 +728,95 @@ end, from the application's own sources:
    window opens.
 3. The `Served IID_IDXGIFactoryMedia ...` entry: whether it now appears
    (and with which HRESULT) on a NoteCraft run.
+
+## Patch 0015 - the legacy swap chain translation fixed (Zed 0x887A0001 root cause)
+
+The log15 round (build 1.2.3.2388, a clean reinstall on a wiped VxKex
+directory) proved that the 0014 build IS current and that its fallback DID
+fire: `IDXGIFactory2::CreateSwapChainForHwnd on the system DXGI 1.2 runtime
+failed with 0x887a0001; falling back to the legacy Blt-model swap chain
+translation`, followed by `IDXGIFactory::CreateSwapChain failed while
+translating ... The caller requested 1x1, 3 buffers, format 87` - the
+translation itself was failing with the same 0x887A0001 it was meant to
+repair.
+
+The cause was found in the translation code itself:
+`KxDxCreateSwapChainForHwndOnLegacyFactory` built the legacy
+`DXGI_SWAP_CHAIN_DESC` field by field but never initialized the `Flags`
+member (and never zeroed the structure), so random stack garbage reached
+`IDXGIFactory::CreateSwapChain`, which rejects unknown flag bits with
+`DXGI_ERROR_INVALID_CALL`. The reference test program, which zeroes its
+own copy of the same description (`old.Flags = 0`), succeeds on the very
+same machine - which is why the translation worked in the test harness
+while failing inside kxdx.dll.
+
+Changes:
+
+1. `KxDx/dxgiswapchain.c`
+   (`KxDxCreateSwapChainForHwndOnLegacyFactory`):
+   - the legacy description is zeroed with `KexRtlZeroMemory` before any
+     field is written, and `Flags` is explicitly set to zero (the caller's
+     flip-model flags such as `ALLOW_TEARING` have no DXGI 1.0 meaning and
+     are dropped rather than copied);
+   - the request and the exact legacy parameters are logged together at
+     translation entry (window, size, format, SampleDesc, usage, buffer
+     count, swap effect, scaling, alpha mode, flags), so any remaining
+     failure is reproducible from the log alone;
+   - if the translated request is still refused, the creation is retried
+     once with the most conservative BitBlt parameters (SampleDesc 1/0,
+     `RENDER_TARGET_OUTPUT`, one buffer, windowed, no flags), and both
+     HRESULTs are logged when the retry also fails.
+2. `KxDx/dllmain.c`: a build marker banner is logged when kxdx.dll is
+   loaded - "KxDx build marker: VxKex 1.2.3.2389 + win7-fixes patch 0015
+   ... Full path to the DLL: ..." - because the "The VxKex version is ..."
+   banner printed by KexDll only changes when the whole deployment is
+   refreshed, which made a stale kxdx.dll indistinguishable from a current
+   one in earlier rounds. Any debug log which lacks the marker line was
+   produced by an older kxdx.dll.
+3. `KxDx/kxdxp.h`: the `D3D_FEATURE_LEVEL_11_1..12_2` defines (needed
+   because the Windows 7 SDK stops at 11_0) are skipped when building with
+   the mingw toolchain, whose `d3dcommon.h` already defines them as
+   enumerators. No change for the MSVC builds.
+4. Build number bumped to **1.2.3.2389** (`vautogen.ini` +
+   `00-Common Headers/vautogen.h`).
+
+A binary build of kxdx.dll (x64 and x86, built with the llvm-mingw
+toolchain from this tree) is delivered alongside this patch for a quick
+overlay deployment; see the README deployment section.
+
+### What to send back after this round
+
+1. Zed (still with `GPUI_DISABLE_DIRECT_COMPOSITION=1`): the VxKex log
+   around the swap chain - the "KxDx build marker" line (proves the new
+   image is loaded), the "translation for window 0x..." parameter dump,
+   and whether the legacy creation now succeeds and the window opens.
+2. If the window still does not open: the two HRESULTs in the "failed
+   with 0x... and the canonical retry failed with 0x..." line, plus
+   Zed's own stderr.
+3. `kxdx_swapchain_translation_reference_x64.exe` under VxKex: the
+   `CreateSwapChainForHwnd(FLIP_SEQUENTIAL)` lines should now report OK
+   (served by the translation) instead of 0x887A0001.
+
+### v2 (regeneration)
+
+The original delivery did not apply with git and did not compile:
+
+1. `git apply` failed on `00-Common Headers/vautogen.h` because the hunk was
+   generated against the post-0013 blob (`bcf682d2...`) rather than the
+   post-0014 one (`0cd3083...`) which a tree carrying 0014 actually has. The
+   v2 patch is regenerated from the real post-0014 file states and applies
+   cleanly on top of 0012+0013+0014, with no trailing-whitespace warnings.
+2. `KxDx/dllmain.c` redeclared `GetModuleFileNameW` locally (without
+   `__declspec(dllimport)`), which MSVC rejects under `/WX` with
+   `C4273: 'GetModuleFileNameW': inconsistent dll linkage`: the SDK's
+   `winbase.h` is already in scope through `kxdxp.h -> KexComm.h ->
+   Windows.h` and declares the function with dllimport. The prototype is
+   removed; the marker call itself and everything else are unchanged.
+3. The prebuilt overlay kxdx.dll is unaffected (the llvm-mingw toolchain
+   never had the C4273).
+
+No functional change. Superseded files: `0015-kxdx-legacy-swapchain-flags-fix.patch`
+and `0015-files.zip`; use `0015-kxdx-legacy-swapchain-flags-fix-v2.patch` /
+`0015-files-v2.zip`.
 
 by badrelmers

@@ -46,6 +46,7 @@ git apply 0011-build-marker-mapfiles-ci-artifact.patch
 git apply 0012-kxdx-wgl-createwindowex-swapchain.patch
 git apply 0013-wgl-diagnostics-round.patch
 git apply 0014-kxdx-wgl-core-profile-version-swapchain-fallback.patch
+git apply 0015-kxdx-legacy-swapchain-flags-fix-v2.patch
 ```
 
 (or `git am <patch>` if you want them as commits). The numbered series is
@@ -62,6 +63,8 @@ has the patches up to 0007 applied can skip 0001-0007 and apply only
 0008 - its hunks do not overlap them (the attribution correction is
 already part of the regenerated series; the old delivery carried the
 wrong author name in the new-file headers).
+
+Patch 0015 exists in two deliveries; use the **v2** one (`0015-kxdx-legacy-swapchain-flags-fix-v2.patch` / `0015-files-v2.zip`). The original delivery did not pass `git apply` on a tree carrying 0012-0014 (its `vautogen.h` hunk was based on the pre-0014 blob), and its `KxDx/dllmain.c` carried a local `GetModuleFileNameW` prototype that failed the MSVC `/WX` build with C4273 (inconsistent dll linkage). If the original 0015 files were already copied into a tree, overwriting `01-Extended DLLs/KxDx/dllmain.c` with the v2 file is enough to build.
 
 ### Option 2 - copy the files
 
@@ -205,14 +208,22 @@ instrumentation which the remaining failures need.
 
 ## Verifying the deployed build is current
 
-The build number is **1.2.3.2387** as of patch 0013 (2386 for 0012, 2385
-for 0011; 2384 before that). After redeploying:
+The build number is **1.2.3.2389** as of patch 0015 (2388 for 0014, 2387
+for 0013, 2386 for 0012, 2385 for 0011; 2384 before that). After
+redeploying:
 
 1. VxlView's first line for every application must read
-   `The VxKex version is 1.2.3.2387 (Debug)`. A log still showing an
+   `The VxKex version is 1.2.3.2389 (Debug)`. A log still showing an
    older number is running stale DLLs.
-2. A WER APPCRASH fault module must report version `1.2.3.2387`.
-3. Check the **file version of every DLL you care about** in
+2. **Every** application log must contain the line
+   `KxDx build marker: VxKex 1.2.3.2389 + win7-fixes patch 0015 ...`
+   as soon as kxdx.dll is loaded. This line is printed by kxdx.dll
+   itself, so it proves the freshness of that one DLL no matter what the
+   rest of the deployment is: a log which shows 1.2.3.2389 in the KexDll
+   banner but no "KxDx build marker" line is mixing an old kxdx.dll
+   into a new install (exactly the failure mode of the log15 round).
+3. A WER APPCRASH fault module must report version `1.2.3.2389`.
+4. Check the **file version of every DLL you care about** in
    `D:\Program Files\VxKex\Kex64` (kxdx.dll, kxuser.dll, ...), not
    just one of them: an in-use DLL can silently stay behind during an
    upgrade.
@@ -334,3 +345,64 @@ to the series the same way `FlsGetValue2` was.
    wrap HRESULT on every NoteCraft run; the earlier
    `Failed to create DXGI factory: {41E7D1F2...}` line should be gone
    (the media proxy is no longer allowed to fail the creation call).
+
+
+## Testing after patch 0015 (the Flags fix - the Zed 0x887A0001 root cause)
+
+The log15 round (clean reinstall of 1.2.3.2388) proved the 0014 build was
+current and its fallback fired, and then revealed the real bug: the legacy
+translation itself failed with 0x887A0001 because it passed an
+**uninitialized `Flags` field** to `IDXGIFactory::CreateSwapChain` (every
+other field of the legacy description was assigned; `Flags` was left as
+stack garbage). Patch 0015 zeroes the description, logs the full request
+and the exact legacy parameters, and retries once with canonical BitBlt
+parameters if the translated request is still refused.
+
+1. **Zed** (with `GPUI_DISABLE_DIRECT_COMPOSITION=1`): the window should
+   finally open. In the VxKex log, in order:
+   - `KxDx build marker: VxKex 1.2.3.2389 + win7-fixes patch 0015 ...`
+   - `IDXGIFactory2::CreateSwapChainForHwnd on the system DXGI 1.2
+     runtime failed with 0x887a0001; falling back ...` (unchanged)
+   - `CreateSwapChainForHwnd translation for window 0x...: the caller
+     requested 1x1, format 87, ... serving it as a legacy DISCARD swap
+     chain with SampleDesc ... flags 0x00000000.`
+   - `Served IDXGIFactory2::CreateSwapChainForHwnd on Windows 7 by
+     creating a legacy Blt-model swap chain ...`
+   If the window still does not open, the new log lines name both
+   HRESULTs of the two creation attempts - send them.
+2. **The reference test**: run
+   `kxdx_swapchain_translation_reference_x64.exe` with VxKex enabled -
+   the `CreateSwapChainForHwnd(FLIP_SEQUENTIAL)` / `(FLIP_DISCARD)` lines
+   should now print `[ OK ]` (the requests are served by the fixed
+   translation inside kxdx.dll) instead of `0x887A0001`. Without VxKex
+   the same lines keep failing - that is the native Windows 7 behavior.
+
+## Quick deployment - prebuilt kxdx.dll overlay (patch 0015)
+
+A binary build of the patched kxdx.dll is delivered in
+`kxdx-win7-fixes-0015-overlay.zip` (built with the llvm-mingw toolchain
+from the patched tree; only kxdx.dll changes, no other component of the
+deployment is touched).
+
+1. Close every VxKex-enabled application (Zed, NoteCraft, ...).
+2. Copy `kxdx.dll` from the zip's `Kex64/` folder over
+   `D:\Program Files\VxKex\Kex64\kxdx.dll`.
+   Optionally copy `Kex32/kxdx.dll` over the 32-bit VxKex directory
+   (`...\VxKex\Kex32\kxdx.dll`, wherever the (x86) install put it) -
+   only 32-bit applications use it.
+3. Keep a copy of the old DLL (rename it `kxdx.dll.2388`) the first time,
+   so you can roll back by renaming back if anything regresses.
+4. Run Zed again and export the log: the `KxDx build marker: VxKex
+   1.2.3.2389 + win7-fixes patch 0015` line is the proof that the new
+   file is in place (its absence means the copy did not land or an
+   in-use copy blocked it - see the verification section above).
+
+The overlay binary imports only `kexdll.dll`, `kexw32ml.dll`,
+`ntdll.dll`, `dxgi.dll`, `d3d11.dll`, `opengl32.dll`, `ole32.dll`,
+`msvcrt.dll` and `kernel32.dll` - all present in every Windows 7
+VxKex deployment - and exports the complete kxdx surface (the same
+def-file entry set as the MSVC build, including the 786 import
+forwarders and the d3d12 ordinals). It carries no version resource
+(right-click -> Properties -> Details shows nothing); the log marker is
+the intended freshness indicator. When the full CI/VS2010 build of
+patch 0015 is deployed later, the overlay copy is simply replaced by it.

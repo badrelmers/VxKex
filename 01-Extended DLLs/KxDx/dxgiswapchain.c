@@ -53,65 +53,65 @@
 ///////////////////////////////////////////////////////////////////////////////
 
 STATIC ULONG STDMETHODCALLTYPE AddRef(
-		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This);
+                IN      PKXDX_DXGI_PROXY_SWAPCHAIN      This);
 
 //
 // IUnknown
 //
 
 STATIC HRESULT STDMETHODCALLTYPE QueryInterface(
-		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
-		IN	REFIID				RefIID,
-		OUT	PPVOID				Object)
+                IN      PKXDX_DXGI_PROXY_SWAPCHAIN      This,
+                IN      REFIID                          RefIID,
+                OUT     PPVOID                          Object)
 {
-	*Object = NULL;
+        *Object = NULL;
 
-	if (IsEqualIID(RefIID, &IID_IUnknown) ||
-			IsEqualIID(RefIID, &IID_IDXGIObject) ||
-			IsEqualIID(RefIID, &IID_IDXGISwapChain) ||
-			IsEqualIID(RefIID, &IID_IDXGISwapChain1)) {
+        if (IsEqualIID(RefIID, &IID_IUnknown) ||
+                        IsEqualIID(RefIID, &IID_IDXGIObject) ||
+                        IsEqualIID(RefIID, &IID_IDXGISwapChain) ||
+                        IsEqualIID(RefIID, &IID_IDXGISwapChain1)) {
 
-		AddRef(This);
-		*Object = This;
-		return S_OK;
-	}
+                AddRef(This);
+                *Object = This;
+                return S_OK;
+        }
 
-	//
-	// On Windows 8 and later the object handed out for IDXGISwapChain1 is
-	// the swap chain object itself, so callers can QueryInterface it for
-	// other swap chain interfaces. The inner chain cannot serve any of them
-	// on Windows 7; the failure is logged instead of asserted.
-	//
+        //
+        // On Windows 8 and later the object handed out for IDXGISwapChain1 is
+        // the swap chain object itself, so callers can QueryInterface it for
+        // other swap chain interfaces. The inner chain cannot serve any of them
+        // on Windows 7; the failure is logged instead of asserted.
+        //
 
-	ReportNoInterfaceError(
-		RefIID,
-		E_NOINTERFACE,
-		L"IDXGISwapChain1::QueryInterface failed");
+        ReportNoInterfaceError(
+                RefIID,
+                E_NOINTERFACE,
+                L"IDXGISwapChain1::QueryInterface failed");
 
-	return E_NOINTERFACE;
+        return E_NOINTERFACE;
 }
 
 STATIC ULONG STDMETHODCALLTYPE AddRef(
-		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This)
+                IN      PKXDX_DXGI_PROXY_SWAPCHAIN      This)
 {
-	return InterlockedIncrement(&This->RefCount);
+        return InterlockedIncrement(&This->RefCount);
 }
 
 STATIC ULONG STDMETHODCALLTYPE Release(
-		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This)
+                IN      PKXDX_DXGI_PROXY_SWAPCHAIN      This)
 {
-	LONG NewRefCount;
+        LONG NewRefCount;
 
-	NewRefCount = InterlockedDecrement(&This->RefCount);
+        NewRefCount = InterlockedDecrement(&This->RefCount);
 
-	if (NewRefCount == 0) {
-		SafeRelease(This->InnerSwapChain);
-		SafeRelease(This->RestrictToOutput);
-		SafeRelease(This->Factory);
-		SafeFree(This);
-	}
+        if (NewRefCount == 0) {
+                SafeRelease(This->InnerSwapChain);
+                SafeRelease(This->RestrictToOutput);
+                SafeRelease(This->Factory);
+                SafeFree(This);
+        }
 
-	return NewRefCount;
+        return NewRefCount;
 }
 
 //
@@ -119,49 +119,49 @@ STATIC ULONG STDMETHODCALLTYPE Release(
 //
 
 STATIC HRESULT STDMETHODCALLTYPE SetPrivateData(
-		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
-		IN	REFGUID				Name,
-		IN	UINT				DataCb,
-		IN	PCVOID				Data)
+                IN      PKXDX_DXGI_PROXY_SWAPCHAIN      This,
+                IN      REFGUID                         Name,
+                IN      UINT                            DataCb,
+                IN      PCVOID                          Data)
 {
-	return IDXGISwapChain_SetPrivateData(
-		This->InnerSwapChain, Name, DataCb, Data);
+        return IDXGISwapChain_SetPrivateData(
+                This->InnerSwapChain, Name, DataCb, Data);
 }
 
 STATIC HRESULT STDMETHODCALLTYPE SetPrivateDataInterface(
-		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
-		IN	REFGUID				Name,
-		IN	CONST IUnknown		*Interface OPTIONAL)
+                IN      PKXDX_DXGI_PROXY_SWAPCHAIN      This,
+                IN      REFGUID                         Name,
+                IN      CONST IUnknown          *Interface OPTIONAL)
 {
-	return IDXGISwapChain_SetPrivateDataInterface(
-		This->InnerSwapChain, Name, Interface);
+        return IDXGISwapChain_SetPrivateDataInterface(
+                This->InnerSwapChain, Name, Interface);
 }
 
 STATIC HRESULT STDMETHODCALLTYPE GetPrivateData(
-		IN		PKXDX_DXGI_PROXY_SWAPCHAIN	This,
-		IN		REFGUID				Name,
-		IN OUT	PUINT				DataCb,
-		OUT	PVOID				Data)
+                IN              PKXDX_DXGI_PROXY_SWAPCHAIN      This,
+                IN              REFGUID                         Name,
+                IN OUT  PUINT                           DataCb,
+                OUT     PVOID                           Data)
 {
-	return IDXGISwapChain_GetPrivateData(
-		This->InnerSwapChain, Name, DataCb, Data);
+        return IDXGISwapChain_GetPrivateData(
+                This->InnerSwapChain, Name, DataCb, Data);
 }
 
 // named SwapChainGetParent to avoid a conflict with GetParent in winuser.h
 STATIC HRESULT STDMETHODCALLTYPE SwapChainGetParent(
-		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
-		IN	REFIID				RefIID,
-		OUT	PPVOID				Parent)
+                IN      PKXDX_DXGI_PROXY_SWAPCHAIN      This,
+                IN      REFIID                          RefIID,
+                OUT     PPVOID                          Parent)
 {
-	//
-	// The parent of a swap chain is its factory. The inner chain returns
-	// the real system factory, unwrapped; callers which continue through
-	// it see the native Windows 7 DXGI behavior (which is what an
-	// unmodified Windows 7 process would see as well).
-	//
+        //
+        // The parent of a swap chain is its factory. The inner chain returns
+        // the real system factory, unwrapped; callers which continue through
+        // it see the native Windows 7 DXGI behavior (which is what an
+        // unmodified Windows 7 process would see as well).
+        //
 
-	return IDXGISwapChain_GetParent(
-		This->InnerSwapChain, RefIID, Parent);
+        return IDXGISwapChain_GetParent(
+                This->InnerSwapChain, RefIID, Parent);
 }
 
 //
@@ -169,12 +169,12 @@ STATIC HRESULT STDMETHODCALLTYPE SwapChainGetParent(
 //
 
 STATIC HRESULT STDMETHODCALLTYPE GetDevice(
-		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
-		IN	REFIID				RefIID,
-		OUT	PPVOID				Device)
+                IN      PKXDX_DXGI_PROXY_SWAPCHAIN      This,
+                IN      REFIID                          RefIID,
+                OUT     PPVOID                          Device)
 {
-	return IDXGISwapChain_GetDevice(
-		This->InnerSwapChain, RefIID, Device);
+        return IDXGISwapChain_GetDevice(
+                This->InnerSwapChain, RefIID, Device);
 }
 
 //
@@ -182,102 +182,102 @@ STATIC HRESULT STDMETHODCALLTYPE GetDevice(
 //
 
 STATIC HRESULT STDMETHODCALLTYPE Present(
-		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
-		IN	UINT				SyncInterval,
-		IN	UINT				Flags)
+                IN      PKXDX_DXGI_PROXY_SWAPCHAIN      This,
+                IN      UINT                            SyncInterval,
+                IN      UINT                            Flags)
 {
-	return IDXGISwapChain_Present(
-		This->InnerSwapChain, SyncInterval, Flags);
+        return IDXGISwapChain_Present(
+                This->InnerSwapChain, SyncInterval, Flags);
 }
 
 STATIC HRESULT STDMETHODCALLTYPE GetBuffer(
-		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
-		IN	UINT				Buffer,
-		IN	REFIID				RefIID,
-		OUT	PPVOID				Surface)
+                IN      PKXDX_DXGI_PROXY_SWAPCHAIN      This,
+                IN      UINT                            Buffer,
+                IN      REFIID                          RefIID,
+                OUT     PPVOID                          Surface)
 {
-	return IDXGISwapChain_GetBuffer(
-		This->InnerSwapChain, Buffer, RefIID, Surface);
+        return IDXGISwapChain_GetBuffer(
+                This->InnerSwapChain, Buffer, RefIID, Surface);
 }
 
 STATIC HRESULT STDMETHODCALLTYPE SetFullscreenState(
-		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
-		IN	BOOL				Fullscreen,
-		IN	IDXGIOutput			*Target OPTIONAL)
+                IN      PKXDX_DXGI_PROXY_SWAPCHAIN      This,
+                IN      BOOL                            Fullscreen,
+                IN      IDXGIOutput                     *Target OPTIONAL)
 {
-	return IDXGISwapChain_SetFullscreenState(
-		This->InnerSwapChain, Fullscreen, Target);
+        return IDXGISwapChain_SetFullscreenState(
+                This->InnerSwapChain, Fullscreen, Target);
 }
 
 STATIC HRESULT STDMETHODCALLTYPE GetFullscreenState(
-		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
-		OUT	PBOOL				Fullscreen OPTIONAL,
-		OUT	IDXGIOutput			**Target OPTIONAL)
+                IN      PKXDX_DXGI_PROXY_SWAPCHAIN      This,
+                OUT     PBOOL                           Fullscreen OPTIONAL,
+                OUT     IDXGIOutput                     **Target OPTIONAL)
 {
-	return IDXGISwapChain_GetFullscreenState(
-		This->InnerSwapChain, Fullscreen, Target);
+        return IDXGISwapChain_GetFullscreenState(
+                This->InnerSwapChain, Fullscreen, Target);
 }
 
 STATIC HRESULT STDMETHODCALLTYPE GetDesc(
-		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
-		OUT	DXGI_SWAP_CHAIN_DESC		*Desc)
+                IN      PKXDX_DXGI_PROXY_SWAPCHAIN      This,
+                OUT     DXGI_SWAP_CHAIN_DESC            *Desc)
 {
-	return IDXGISwapChain_GetDesc(This->InnerSwapChain, Desc);
+        return IDXGISwapChain_GetDesc(This->InnerSwapChain, Desc);
 }
 
 STATIC HRESULT STDMETHODCALLTYPE ResizeBuffers(
-		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
-		IN	UINT				BufferCount,
-		IN	UINT				Width,
-		IN	UINT				Height,
-		IN	DXGI_FORMAT			NewFormat,
-		IN	UINT				SwapChainFlags)
+                IN      PKXDX_DXGI_PROXY_SWAPCHAIN      This,
+                IN      UINT                            BufferCount,
+                IN      UINT                            Width,
+                IN      UINT                            Height,
+                IN      DXGI_FORMAT                     NewFormat,
+                IN      UINT                            SwapChainFlags)
 {
-	if (BufferCount > 2) {
-		//
-		// The inner chain is a legacy Blt-model DISCARD chain (see
-		// KxDxCreateSwapChainForHwndOnLegacyFactory), which accepts at most
-		// two buffers; flip model callers resize with three or more.
-		//
+        if (BufferCount > 2) {
+                //
+                // The inner chain is a legacy Blt-model DISCARD chain (see
+                // KxDxCreateSwapChainForHwndOnLegacyFactory), which accepts at most
+                // two buffers; flip model callers resize with three or more.
+                //
 
-		BufferCount = 2;
-	}
+                BufferCount = 2;
+        }
 
-	return IDXGISwapChain_ResizeBuffers(
-		This->InnerSwapChain, BufferCount, Width, Height,
-		NewFormat, SwapChainFlags);
+        return IDXGISwapChain_ResizeBuffers(
+                This->InnerSwapChain, BufferCount, Width, Height,
+                NewFormat, SwapChainFlags);
 }
 
 STATIC HRESULT STDMETHODCALLTYPE ResizeTarget(
-		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
-		IN	CONST DXGI_MODE_DESC		*NewTargetParameters)
+                IN      PKXDX_DXGI_PROXY_SWAPCHAIN      This,
+                IN      CONST DXGI_MODE_DESC            *NewTargetParameters)
 {
-	return IDXGISwapChain_ResizeTarget(
-		This->InnerSwapChain, NewTargetParameters);
+        return IDXGISwapChain_ResizeTarget(
+                This->InnerSwapChain, NewTargetParameters);
 }
 
 STATIC HRESULT STDMETHODCALLTYPE GetContainingOutput(
-		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
-		OUT	IDXGIOutput			**Output)
+                IN      PKXDX_DXGI_PROXY_SWAPCHAIN      This,
+                OUT     IDXGIOutput                     **Output)
 {
-	return IDXGISwapChain_GetContainingOutput(
-		This->InnerSwapChain, Output);
+        return IDXGISwapChain_GetContainingOutput(
+                This->InnerSwapChain, Output);
 }
 
 STATIC HRESULT STDMETHODCALLTYPE GetFrameStatistics(
-		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
-		OUT	DXGI_FRAME_STATISTICS		*Stats)
+                IN      PKXDX_DXGI_PROXY_SWAPCHAIN      This,
+                OUT     DXGI_FRAME_STATISTICS           *Stats)
 {
-	return IDXGISwapChain_GetFrameStatistics(
-		This->InnerSwapChain, Stats);
+        return IDXGISwapChain_GetFrameStatistics(
+                This->InnerSwapChain, Stats);
 }
 
 STATIC HRESULT STDMETHODCALLTYPE GetLastPresentCount(
-		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
-		OUT	PUINT				LastPresentCount)
+                IN      PKXDX_DXGI_PROXY_SWAPCHAIN      This,
+                OUT     PUINT                           LastPresentCount)
 {
-	return IDXGISwapChain_GetLastPresentCount(
-		This->InnerSwapChain, LastPresentCount);
+        return IDXGISwapChain_GetLastPresentCount(
+                This->InnerSwapChain, LastPresentCount);
 }
 
 //
@@ -285,177 +285,177 @@ STATIC HRESULT STDMETHODCALLTYPE GetLastPresentCount(
 //
 
 STATIC HRESULT STDMETHODCALLTYPE GetDesc1(
-		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
-		OUT	DXGI_SWAP_CHAIN_DESC1		*Desc)
+                IN      PKXDX_DXGI_PROXY_SWAPCHAIN      This,
+                OUT     DXGI_SWAP_CHAIN_DESC1           *Desc)
 {
-	HRESULT Result;
-	DXGI_SWAP_CHAIN_DESC LegacyDesc;
+        HRESULT Result;
+        DXGI_SWAP_CHAIN_DESC LegacyDesc;
 
-	if (Desc == NULL) {
-		return DXGI_ERROR_INVALID_CALL;
-	}
+        if (Desc == NULL) {
+                return DXGI_ERROR_INVALID_CALL;
+        }
 
-	Result = IDXGISwapChain_GetDesc(This->InnerSwapChain, &LegacyDesc);
+        Result = IDXGISwapChain_GetDesc(This->InnerSwapChain, &LegacyDesc);
 
-	if (SUCCEEDED(Result)) {
-		Desc->Width = LegacyDesc.BufferDesc.Width;
-		Desc->Height = LegacyDesc.BufferDesc.Height;
-		Desc->Format = LegacyDesc.BufferDesc.Format;
-		Desc->Stereo = FALSE;
-		Desc->SampleDesc = LegacyDesc.SampleDesc;
-		Desc->BufferUsage = LegacyDesc.BufferUsage;
-		Desc->BufferCount = LegacyDesc.BufferCount;
-		Desc->Scaling = DXGI_SCALING_NONE;
-		Desc->SwapEffect = LegacyDesc.SwapEffect;
-		Desc->AlphaMode = DXGI_ALPHA_MODE_IGNORE;
-		Desc->Flags = 0;
-	}
+        if (SUCCEEDED(Result)) {
+                Desc->Width = LegacyDesc.BufferDesc.Width;
+                Desc->Height = LegacyDesc.BufferDesc.Height;
+                Desc->Format = LegacyDesc.BufferDesc.Format;
+                Desc->Stereo = FALSE;
+                Desc->SampleDesc = LegacyDesc.SampleDesc;
+                Desc->BufferUsage = LegacyDesc.BufferUsage;
+                Desc->BufferCount = LegacyDesc.BufferCount;
+                Desc->Scaling = DXGI_SCALING_NONE;
+                Desc->SwapEffect = LegacyDesc.SwapEffect;
+                Desc->AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+                Desc->Flags = 0;
+        }
 
-	return Result;
+        return Result;
 }
 
 STATIC HRESULT STDMETHODCALLTYPE GetFullscreenDesc(
-		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
-		OUT	DXGI_SWAP_CHAIN_FULLSCREEN_DESC	*Desc)
+                IN      PKXDX_DXGI_PROXY_SWAPCHAIN      This,
+                OUT     DXGI_SWAP_CHAIN_FULLSCREEN_DESC *Desc)
 {
-	if (Desc == NULL) {
-		return DXGI_ERROR_INVALID_CALL;
-	}
+        if (Desc == NULL) {
+                return DXGI_ERROR_INVALID_CALL;
+        }
 
-	//
-	// The legacy swap chain is always created inside a window on Windows 7;
-	// exclusive fullscreen state is tracked by SetFullscreenState instead.
-	//
+        //
+        // The legacy swap chain is always created inside a window on Windows 7;
+        // exclusive fullscreen state is tracked by SetFullscreenState instead.
+        //
 
-	Desc->RefreshRate.Numerator = 0;
-	Desc->RefreshRate.Denominator = 0;
-	Desc->ScanlineOrdering = DXGI_MODE_SCANLINE_ORDER_UNSPECIFIED;
-	Desc->Scaling = DXGI_MODE_SCALING_UNSPECIFIED;
-	Desc->Windowed = TRUE;
+        Desc->RefreshRate.Numerator = 0;
+        Desc->RefreshRate.Denominator = 0;
+        Desc->ScanlineOrdering = DXGI_MODE_SCANLINE_ORDER_UNSPECIFIED;
+        Desc->Scaling = DXGI_MODE_SCALING_UNSPECIFIED;
+        Desc->Windowed = TRUE;
 
-	return S_OK;
+        return S_OK;
 }
 
 STATIC HRESULT STDMETHODCALLTYPE GetHwnd(
-		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
-		OUT	HWND				*Window)
+                IN      PKXDX_DXGI_PROXY_SWAPCHAIN      This,
+                OUT     HWND                            *Window)
 {
-	if (Window == NULL) {
-		return DXGI_ERROR_INVALID_CALL;
-	}
+        if (Window == NULL) {
+                return DXGI_ERROR_INVALID_CALL;
+        }
 
-	*Window = This->Window;
-	return S_OK;
+        *Window = This->Window;
+        return S_OK;
 }
 
 STATIC HRESULT STDMETHODCALLTYPE GetCoreWindow(
-		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
-		IN	REFIID				RefIID,
-		OUT	PPVOID				CoreWindow)
+                IN      PKXDX_DXGI_PROXY_SWAPCHAIN      This,
+                IN      REFIID                          RefIID,
+                OUT     PPVOID                          CoreWindow)
 {
-	UNREFERENCED_PARAMETER(This);
-	UNREFERENCED_PARAMETER(RefIID);
+        UNREFERENCED_PARAMETER(This);
+        (void) RefIID;
 
-	//
-	// Core windows do not exist on Windows 7.
-	//
+        //
+        // Core windows do not exist on Windows 7.
+        //
 
-	*CoreWindow = NULL;
+        *CoreWindow = NULL;
 
-	KexLogWarningEvent(
-		L"IDXGISwapChain1::GetCoreWindow is not implemented: core windows "
-		L"do not exist on Windows 7.");
+        KexLogWarningEvent(
+                L"IDXGISwapChain1::GetCoreWindow is not implemented: core windows "
+                L"do not exist on Windows 7.");
 
-	return E_NOINTERFACE;
+        return E_NOINTERFACE;
 }
 
 STATIC HRESULT STDMETHODCALLTYPE Present1(
-		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
-		IN	UINT				SyncInterval,
-		IN	UINT				PresentFlags,
-		IN	CONST DXGI_PRESENT_PARAMETERS	*PresentParameters OPTIONAL)
+                IN      PKXDX_DXGI_PROXY_SWAPCHAIN      This,
+                IN      UINT                            SyncInterval,
+                IN      UINT                            PresentFlags,
+                IN      CONST DXGI_PRESENT_PARAMETERS   *PresentParameters OPTIONAL)
 {
-	UNREFERENCED_PARAMETER(PresentParameters);
+        UNREFERENCED_PARAMETER(PresentParameters);
 
-	//
-	// The legacy Blt model always presents the whole back buffer, so the
-	// dirty-rect and scroll parameters carry no meaning here.
-	//
+        //
+        // The legacy Blt model always presents the whole back buffer, so the
+        // dirty-rect and scroll parameters carry no meaning here.
+        //
 
-	return IDXGISwapChain_Present(
-		This->InnerSwapChain, SyncInterval, PresentFlags);
+        return IDXGISwapChain_Present(
+                This->InnerSwapChain, SyncInterval, PresentFlags);
 }
 
 STATIC BOOL STDMETHODCALLTYPE IsTemporaryMonoSupported(
-		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This)
+                IN      PKXDX_DXGI_PROXY_SWAPCHAIN      This)
 {
-	UNREFERENCED_PARAMETER(This);
-	return FALSE;
+        UNREFERENCED_PARAMETER(This);
+        return FALSE;
 }
 
 STATIC HRESULT STDMETHODCALLTYPE GetRestrictToOutput(
-		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
-		OUT	IDXGIOutput			**RestrictToOutput)
+                IN      PKXDX_DXGI_PROXY_SWAPCHAIN      This,
+                OUT     IDXGIOutput                     **RestrictToOutput)
 {
-	if (RestrictToOutput == NULL) {
-		return DXGI_ERROR_INVALID_CALL;
-	}
+        if (RestrictToOutput == NULL) {
+                return DXGI_ERROR_INVALID_CALL;
+        }
 
-	if (This->RestrictToOutput != NULL) {
-		This->RestrictToOutput->lpVtbl->AddRef(This->RestrictToOutput);
-	}
+        if (This->RestrictToOutput != NULL) {
+                This->RestrictToOutput->lpVtbl->AddRef(This->RestrictToOutput);
+        }
 
-	*RestrictToOutput = This->RestrictToOutput;
-	return S_OK;
+        *RestrictToOutput = This->RestrictToOutput;
+        return S_OK;
 }
 
 STATIC HRESULT STDMETHODCALLTYPE SetBackgroundColor(
-		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
-		IN	CONST DXGI_RGBA			*Color)
+                IN      PKXDX_DXGI_PROXY_SWAPCHAIN      This,
+                IN      CONST DXGI_RGBA                 *Color)
 {
-	if (Color == NULL) {
-		return DXGI_ERROR_INVALID_CALL;
-	}
+        if (Color == NULL) {
+                return DXGI_ERROR_INVALID_CALL;
+        }
 
-	This->BackgroundColor = *Color;
-	return S_OK;
+        This->BackgroundColor = *Color;
+        return S_OK;
 }
 
 STATIC HRESULT STDMETHODCALLTYPE GetBackgroundColor(
-		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
-		OUT	DXGI_RGBA			*Color)
+                IN      PKXDX_DXGI_PROXY_SWAPCHAIN      This,
+                OUT     DXGI_RGBA                       *Color)
 {
-	if (Color == NULL) {
-		return DXGI_ERROR_INVALID_CALL;
-	}
+        if (Color == NULL) {
+                return DXGI_ERROR_INVALID_CALL;
+        }
 
-	*Color = This->BackgroundColor;
-	return S_OK;
+        *Color = This->BackgroundColor;
+        return S_OK;
 }
 
 STATIC HRESULT STDMETHODCALLTYPE SetRotation(
-		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
-		IN	DXGI_MODE_ROTATION		Rotation)
+                IN      PKXDX_DXGI_PROXY_SWAPCHAIN      This,
+                IN      DXGI_MODE_ROTATION              Rotation)
 {
-	//
-	// Rotation is a flip-model property; the value is stored and echoed
-	// by GetRotation so that callers which set it do not fail.
-	//
+        //
+        // Rotation is a flip-model property; the value is stored and echoed
+        // by GetRotation so that callers which set it do not fail.
+        //
 
-	This->Rotation = Rotation;
-	return S_OK;
+        This->Rotation = Rotation;
+        return S_OK;
 }
 
 STATIC HRESULT STDMETHODCALLTYPE GetRotation(
-		IN	PKXDX_DXGI_PROXY_SWAPCHAIN	This,
-		OUT	DXGI_MODE_ROTATION		*Rotation)
+                IN      PKXDX_DXGI_PROXY_SWAPCHAIN      This,
+                OUT     DXGI_MODE_ROTATION              *Rotation)
 {
-	if (Rotation == NULL) {
-		return DXGI_ERROR_INVALID_CALL;
-	}
+        if (Rotation == NULL) {
+                return DXGI_ERROR_INVALID_CALL;
+        }
 
-	*Rotation = This->Rotation;
-	return S_OK;
+        *Rotation = This->Rotation;
+        return S_OK;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -480,82 +480,82 @@ STATIC HRESULT STDMETHODCALLTYPE GetRotation(
 //
 
 HRESULT WrapDXGISwapChain(
-		IN	PKXDX_DXGI_PROXY_FACTORY	Factory,
-		IN	IDXGISwapChain			*InnerSwapChain,
-		IN	HWND				Window,
-		IN	IDXGIOutput			*RestrictToOutput OPTIONAL,
-	OUT	IDXGISwapChain1			**SwapChain)
+                IN      PKXDX_DXGI_PROXY_FACTORY        Factory,
+                IN      IDXGISwapChain                  *InnerSwapChain,
+                IN      HWND                            Window,
+                IN      IDXGIOutput                     *RestrictToOutput OPTIONAL,
+        OUT     IDXGISwapChain1                 **SwapChain)
 {
-	STATIC CONST KXDX_DXGI_PROXY_SWAPCHAIN_VTBL Vtbl = {
-		QueryInterface,
-		AddRef,
-		Release,
-		SetPrivateData,
-		SetPrivateDataInterface,
-		GetPrivateData,
-		SwapChainGetParent,
-		GetDevice,
-		Present,
-		GetBuffer,
-		SetFullscreenState,
-		GetFullscreenState,
-		GetDesc,
-		ResizeBuffers,
-		ResizeTarget,
-		GetContainingOutput,
-		GetFrameStatistics,
-		GetLastPresentCount,
-		GetDesc1,
-		GetFullscreenDesc,
-		GetHwnd,
-		GetCoreWindow,
-		Present1,
-		IsTemporaryMonoSupported,
-		GetRestrictToOutput,
-		SetBackgroundColor,
-		GetBackgroundColor,
-		SetRotation,
-		GetRotation,
-	};
+        STATIC CONST KXDX_DXGI_PROXY_SWAPCHAIN_VTBL Vtbl = {
+                QueryInterface,
+                AddRef,
+                Release,
+                SetPrivateData,
+                SetPrivateDataInterface,
+                GetPrivateData,
+                SwapChainGetParent,
+                GetDevice,
+                Present,
+                GetBuffer,
+                SetFullscreenState,
+                GetFullscreenState,
+                GetDesc,
+                ResizeBuffers,
+                ResizeTarget,
+                GetContainingOutput,
+                GetFrameStatistics,
+                GetLastPresentCount,
+                GetDesc1,
+                GetFullscreenDesc,
+                GetHwnd,
+                GetCoreWindow,
+                Present1,
+                IsTemporaryMonoSupported,
+                GetRestrictToOutput,
+                SetBackgroundColor,
+                GetBackgroundColor,
+                SetRotation,
+                GetRotation,
+        };
 
-	PKXDX_DXGI_PROXY_SWAPCHAIN Proxy;
+        PKXDX_DXGI_PROXY_SWAPCHAIN Proxy;
 
-	*SwapChain = NULL;
+        *SwapChain = NULL;
 
-	if (Factory == NULL || InnerSwapChain == NULL) {
-		return DXGI_ERROR_INVALID_CALL;
-	}
+        if (Factory == NULL || InnerSwapChain == NULL) {
+                return DXGI_ERROR_INVALID_CALL;
+        }
 
-	Proxy = SafeAlloc(KXDX_DXGI_PROXY_SWAPCHAIN, 1);
+        Proxy = SafeAlloc(KXDX_DXGI_PROXY_SWAPCHAIN, 1);
 
-	if (Proxy == NULL) {
-		return E_OUTOFMEMORY;
-	}
+        if (Proxy == NULL) {
+                return E_OUTOFMEMORY;
+        }
 
-	KexRtlZeroMemory(Proxy, sizeof(*Proxy));
-	Proxy->lpVtbl				= &Vtbl;
-	Proxy->RefCount				= 1;
-	Proxy->InnerSwapChain			= InnerSwapChain;
-	Proxy->Factory				= Factory;
-	Proxy->Window				= Window;
-	Proxy->Rotation				= DXGI_MODE_ROTATION_IDENTITY;
+        KexRtlZeroMemory(Proxy, sizeof(*Proxy));
+        Proxy->lpVtbl                           = &Vtbl;
+        Proxy->RefCount                         = 1;
+        Proxy->InnerSwapChain                   = InnerSwapChain;
+        Proxy->Factory                          = Factory;
+        Proxy->Window                           = Window;
+        Proxy->Rotation                         = DXGI_MODE_ROTATION_IDENTITY;
 
-	//
-	// Take the proxy's own references on the factory and on the inner
-	// swap chain. The caller keeps its own references and releases them
-	// when it is done with them.
-	//
+        //
+        // Take the proxy's own references on the factory and on the inner
+        // swap chain. The caller keeps its own references and releases them
+        // when it is done with them.
+        //
 
-	Factory->lpVtbl->AddRef(Factory);
-	InnerSwapChain->lpVtbl->AddRef(InnerSwapChain);
+        Factory->lpVtbl->AddRef(Factory);
+        InnerSwapChain->lpVtbl->AddRef(InnerSwapChain);
 
-	if (RestrictToOutput != NULL) {
-		RestrictToOutput->lpVtbl->AddRef(RestrictToOutput);
-		Proxy->RestrictToOutput = RestrictToOutput;
-	}
+        if (RestrictToOutput != NULL) {
+                RestrictToOutput->lpVtbl->AddRef(RestrictToOutput);
+                Proxy->RestrictToOutput = RestrictToOutput;
+        }
 
-	*SwapChain = (IDXGISwapChain1 *) Proxy;
-	return S_OK;
+        *SwapChain = (IDXGISwapChain1 *) Proxy;
+        return S_OK;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -576,108 +576,200 @@ HRESULT WrapDXGISwapChain(
 //
 
 HRESULT KxDxCreateSwapChainForHwndOnLegacyFactory(
-		IN	PKXDX_DXGI_PROXY_FACTORY		This,
-		IN	IUnknown			*Device,
-		IN	HWND				Window,
-		IN	PCDXGI_SWAP_CHAIN_DESC1		Desc,
-		IN	CONST DXGI_SWAP_CHAIN_FULLSCREEN_DESC	*FullscreenDesc OPTIONAL,
-		IN	IDXGIOutput			*RestrictToOutput OPTIONAL,
-	OUT	IDXGISwapChain1			**SwapChain)
+                IN      PKXDX_DXGI_PROXY_FACTORY                This,
+                IN      IUnknown                        *Device,
+                IN      HWND                            Window,
+                IN      PCDXGI_SWAP_CHAIN_DESC1         Desc,
+                IN      CONST DXGI_SWAP_CHAIN_FULLSCREEN_DESC   *FullscreenDesc OPTIONAL,
+                IN      IDXGIOutput                     *RestrictToOutput OPTIONAL,
+        OUT     IDXGISwapChain1                 **SwapChain)
 {
-	HRESULT Result;
-	DXGI_SWAP_CHAIN_DESC LegacyDesc;
-	IDXGISwapChain *InnerSwapChain;
+        HRESULT Result;
+        HRESULT FirstResult;
+        DXGI_SWAP_CHAIN_DESC LegacyDesc;
+        IDXGISwapChain *InnerSwapChain;
 
-	if (!ARGUMENT_PRESENT(Desc) || !ARGUMENT_PRESENT(SwapChain) ||
-		!ARGUMENT_PRESENT(Device) || !ARGUMENT_PRESENT(Window)) {
+        if (!ARGUMENT_PRESENT(Desc) || !ARGUMENT_PRESENT(SwapChain) ||
+                !ARGUMENT_PRESENT(Device) || !ARGUMENT_PRESENT(Window)) {
 
-		return DXGI_ERROR_INVALID_CALL;
-	}
+                return DXGI_ERROR_INVALID_CALL;
+        }
 
-	*SwapChain = NULL;
+        *SwapChain = NULL;
 
-	LegacyDesc.BufferDesc.Width			= Desc->Width;
-	LegacyDesc.BufferDesc.Height			= Desc->Height;
-	LegacyDesc.BufferDesc.RefreshRate.Numerator	= 0;
-	LegacyDesc.BufferDesc.RefreshRate.Denominator	= 0;
-	LegacyDesc.BufferDesc.Format			= Desc->Format;
-	LegacyDesc.BufferDesc.ScanlineOrdering		= DXGI_MODE_SCANLINE_ORDER_UNSPECIFIED;
-	LegacyDesc.BufferDesc.Scaling			= DXGI_MODE_SCALING_UNSPECIFIED;
+        //
+        // The legacy description is zeroed before any field is written.
+        // The previous version of this function assigned every field of
+        // DXGI_SWAP_CHAIN_DESC except Flags, so the uninitialized stack
+        // garbage left in Flags was passed straight into
+        // IDXGIFactory::CreateSwapChain, and the runtime answered every
+        // translated request with DXGI_ERROR_INVALID_CALL (0x887A0001) -
+        // the exact failure which ended Zed's renderer initialization on
+        // builds 2388 and earlier. (The caller's flip-model flags, such as
+        // DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING, have no DXGI 1.0 meaning and
+        // must not be copied into the legacy description either; Flags
+        // stays zero.)
+        //
 
-	LegacyDesc.SampleDesc				= Desc->SampleDesc;
-	LegacyDesc.BufferUsage				= Desc->BufferUsage;
-	LegacyDesc.BufferCount				= Desc->BufferCount;
+        KexRtlZeroMemory(&LegacyDesc, sizeof(LegacyDesc));
 
-	LegacyDesc.OutputWindow				= Window;
-	LegacyDesc.Windowed				= TRUE;
-	LegacyDesc.SwapEffect				= DXGI_SWAP_EFFECT_DISCARD;
+        LegacyDesc.BufferDesc.Width                     = Desc->Width;
+        LegacyDesc.BufferDesc.Height                    = Desc->Height;
+        LegacyDesc.BufferDesc.RefreshRate.Numerator     = 0;
+        LegacyDesc.BufferDesc.RefreshRate.Denominator   = 0;
+        LegacyDesc.BufferDesc.Format                    = Desc->Format;
+        LegacyDesc.BufferDesc.ScanlineOrdering          = DXGI_MODE_SCANLINE_ORDER_UNSPECIFIED;
+        LegacyDesc.BufferDesc.Scaling                   = DXGI_MODE_SCALING_UNSPECIFIED;
 
-	if (FullscreenDesc != NULL) {
-		LegacyDesc.Windowed = FullscreenDesc->Windowed;
+        LegacyDesc.SampleDesc                           = Desc->SampleDesc;
+        LegacyDesc.BufferUsage                          = Desc->BufferUsage;
+        LegacyDesc.BufferCount                          = Desc->BufferCount;
 
-		if (!FullscreenDesc->Windowed) {
-			LegacyDesc.BufferDesc.RefreshRate	= FullscreenDesc->RefreshRate;
-			LegacyDesc.BufferDesc.ScanlineOrdering	= FullscreenDesc->ScanlineOrdering;
-			LegacyDesc.BufferDesc.Scaling		= FullscreenDesc->Scaling;
-		}
-	}
+        LegacyDesc.OutputWindow                         = Window;
+        LegacyDesc.Windowed                             = TRUE;
+        LegacyDesc.SwapEffect                           = DXGI_SWAP_EFFECT_DISCARD;
+        LegacyDesc.Flags                                = 0;
 
-	if (LegacyDesc.BufferCount == 0) {
-		LegacyDesc.BufferCount = 1;
-	}
+        if (FullscreenDesc != NULL) {
+                LegacyDesc.Windowed = FullscreenDesc->Windowed;
 
-	//
-	// The legacy Blt-model IDXGIFactory::CreateSwapChain (DXGI 1.0) accepts
-	// at most two buffers with DXGI_SWAP_EFFECT_DISCARD, while callers
-	// translated here commonly ask for three (Zed's renderer asks for
-	// three). A count above two is rejected with DXGI_ERROR_INVALID_CALL,
-	// so it is clamped to two, which every driver accepts and which costs
-	// one extra buffer at worst.
-	//
+                if (!FullscreenDesc->Windowed) {
+                        LegacyDesc.BufferDesc.RefreshRate       = FullscreenDesc->RefreshRate;
+                        LegacyDesc.BufferDesc.ScanlineOrdering  = FullscreenDesc->ScanlineOrdering;
+                        LegacyDesc.BufferDesc.Scaling           = FullscreenDesc->Scaling;
+                }
+        }
 
-	if (LegacyDesc.BufferCount > 2) {
-		KexLogInformationEvent(
-			L"CreateSwapChainForHwnd translation: the caller requested %lu "
-			L"buffers; a legacy DISCARD swap chain accepts at most 2, so "
-			L"the chain is created with 2.",
-			(ULONG) LegacyDesc.BufferCount);
+        if (LegacyDesc.BufferCount == 0) {
+                LegacyDesc.BufferCount = 1;
+        }
 
-		LegacyDesc.BufferCount = 2;
-	}
+        //
+        // The legacy Blt-model IDXGIFactory::CreateSwapChain (DXGI 1.0) accepts
+        // at most two buffers with DXGI_SWAP_EFFECT_DISCARD, while callers
+        // translated here commonly ask for three (Zed's renderer asks for
+        // three). A count above two is rejected with DXGI_ERROR_INVALID_CALL,
+        // so it is clamped to two, which every driver accepts and which costs
+        // one extra buffer at worst.
+        //
 
-	Result = IDXGIFactory1_CreateSwapChain(
-		This->InnerFactory1, Device, &LegacyDesc, &InnerSwapChain);
+        if (LegacyDesc.BufferCount > 2) {
+                KexLogInformationEvent(
+                        L"CreateSwapChainForHwnd translation: the caller requested %lu "
+                        L"buffers; a legacy DISCARD swap chain accepts at most 2, so "
+                        L"the chain is created with 2.",
+                        (ULONG) LegacyDesc.BufferCount);
 
-	if (FAILED(Result)) {
-		KexLogWarningEvent(
-			L"IDXGIFactory::CreateSwapChain failed while translating "
-			L"CreateSwapChainForHwnd for window 0x%p with HRESULT "
-			L"0x%08lx. The caller requested %lux%lu, %lu buffers, "
-			L"format %lu.",
-			Window,
-			Result,
-			Desc->Width,
-			Desc->Height,
-			Desc->BufferCount,
-			Desc->Format);
+                LegacyDesc.BufferCount = 2;
+        }
 
-		return Result;
-	}
+        //
+        // The caller's request and the exact legacy parameters which are
+        // about to be sent to IDXGIFactory::CreateSwapChain are logged
+        // together, so that any remaining failure on a Windows 7 machine is
+        // reproducible from the log alone.
+        //
 
-	KexLogInformationEvent(
-		L"Served IDXGIFactory2::CreateSwapChainForHwnd on Windows 7 by creating "
-		L"a legacy Blt-model swap chain for window 0x%p through "
-		L"IDXGIFactory::CreateSwapChain. The caller requested "
-		L"SwapEffect=%lu, BufferCount=%lu, Flags=0x%08lx; the chain was "
-		L"created with SwapEffect=DISCARD.",
-		Window,
-		(ULONG) Desc->SwapEffect,
-		Desc->BufferCount,
-		Desc->Flags);
+        KexLogInformationEvent(
+                L"CreateSwapChainForHwnd translation for window 0x%p: the caller "
+                L"requested %lux%lu, format %lu, SampleDesc %lu/%lu, usage 0x%lx, "
+                L"%lu buffers, SwapEffect %lu, scaling %lu, alpha mode %lu, flags "
+                L"0x%08lx; serving it as a legacy DISCARD swap chain with "
+                L"SampleDesc %lu/%lu, usage 0x%lx, %lu buffers, windowed %lu, "
+                L"flags 0x%08lx.",
+                Window,
+                Desc->Width,
+                Desc->Height,
+                Desc->Format,
+                Desc->SampleDesc.Count,
+                Desc->SampleDesc.Quality,
+                (ULONG) Desc->BufferUsage,
+                Desc->BufferCount,
+                (ULONG) Desc->SwapEffect,
+                (ULONG) Desc->Scaling,
+                (ULONG) Desc->AlphaMode,
+                Desc->Flags,
+                LegacyDesc.SampleDesc.Count,
+                LegacyDesc.SampleDesc.Quality,
+                (ULONG) LegacyDesc.BufferUsage,
+                LegacyDesc.BufferCount,
+                (ULONG) LegacyDesc.Windowed,
+                LegacyDesc.Flags);
 
-	Result = WrapDXGISwapChain(
-		This, InnerSwapChain, Window, RestrictToOutput, SwapChain);
+        Result = IDXGIFactory1_CreateSwapChain(
+                This->InnerFactory1, Device, &LegacyDesc, &InnerSwapChain);
 
-	SafeRelease(InnerSwapChain);
-	return Result;
+        //
+        // If the translated request is still refused, retry once with the
+        // most conservative BitBlt parameters which every Windows 7 runtime
+        // accepts. This catches callers whose SampleDesc, BufferUsage or
+        // fullscreen description is unusual on a legacy factory, and the
+        // second HRESULT is logged so the cause is visible either way.
+        //
+
+        if (FAILED(Result)) {
+                FirstResult = Result;
+
+                LegacyDesc.SampleDesc.Count               = 1;
+                LegacyDesc.SampleDesc.Quality             = 0;
+                LegacyDesc.BufferUsage                     = (DXGI_USAGE) 0x20;    // DXGI_USAGE_RENDER_TARGET_OUTPUT
+                LegacyDesc.BufferCount                     = 1;
+                LegacyDesc.Flags                           = 0;
+                LegacyDesc.Windowed                        = TRUE;
+                LegacyDesc.BufferDesc.RefreshRate.Numerator        = 0;
+                LegacyDesc.BufferDesc.RefreshRate.Denominator      = 0;
+                LegacyDesc.BufferDesc.ScanlineOrdering             = DXGI_MODE_SCANLINE_ORDER_UNSPECIFIED;
+                LegacyDesc.BufferDesc.Scaling                      = DXGI_MODE_SCALING_UNSPECIFIED;
+
+                KexLogWarningEvent(
+                        L"The first legacy CreateSwapChain attempt for window 0x%p "
+                        L"failed with 0x%08lx; retrying with canonical BitBlt "
+                        L"parameters (SampleDesc 1/0, RENDER_TARGET_OUTPUT, 1 "
+                        L"buffer, windowed, no flags).",
+                        Window,
+                        FirstResult);
+
+                Result = IDXGIFactory1_CreateSwapChain(
+                        This->InnerFactory1, Device, &LegacyDesc, &InnerSwapChain);
+
+                if (FAILED(Result)) {
+                        KexLogWarningEvent(
+                                L"IDXGIFactory::CreateSwapChain failed while translating "
+                                L"CreateSwapChainForHwnd for window 0x%p: the translated "
+                                L"request failed with 0x%08lx and the canonical retry "
+                                L"failed with 0x%08lx. The caller requested %lux%lu, %lu "
+                                L"buffers, format %lu, SampleDesc %lu/%lu, usage 0x%lx, "
+                                L"flags 0x%08lx.",
+                                Window,
+                                FirstResult,
+                                Result,
+                                Desc->Width,
+                                Desc->Height,
+                                Desc->BufferCount,
+                                Desc->Format,
+                                Desc->SampleDesc.Count,
+                                Desc->SampleDesc.Quality,
+                                (ULONG) Desc->BufferUsage,
+                                Desc->Flags);
+
+                        return Result;
+                }
+        }
+
+        KexLogInformationEvent(
+                L"Served IDXGIFactory2::CreateSwapChainForHwnd on Windows 7 by creating "
+                L"a legacy Blt-model swap chain for window 0x%p through "
+                L"IDXGIFactory::CreateSwapChain. The caller requested "
+                L"SwapEffect=%lu, BufferCount=%lu, Flags=0x%08lx; the chain was "
+                L"created with SwapEffect=DISCARD.",
+                Window,
+                (ULONG) Desc->SwapEffect,
+                Desc->BufferCount,
+                Desc->Flags);
+
+        Result = WrapDXGISwapChain(
+                This, InnerSwapChain, Window, RestrictToOutput, SwapChain);
+
+        SafeRelease(InnerSwapChain);
+        return Result;
 }
