@@ -858,3 +858,142 @@ KXCOMAPI HRESULT WINAPI WindowsDeleteStringBuffer(
 KXCOMAPI HRESULT WINAPI WindowsPromoteStringBuffer(
 	IN	HSTRING_BUFFER	BufferHandle,
 	OUT	HSTRING			*NewString);
+
+//
+// Direct Manipulation (dmanip.c).
+//
+// The GUIDs below are the documented values from the Windows 10 SDK
+// directmanipulation.h (verified against the mingw-w64 directmanipulation
+// idl as well); the interface layouts were verified the same way. Only the
+// interfaces whose complete slot layout is verified are served here -
+// see dmanip.c for the ones which are deliberately absent.
+//
+
+DEFINE_GUID(CLSID_DirectManipulationManager, 0x54E211B6, 0x3650, 0x4F75, 0x83, 0x34, 0xFA, 0x35, 0x95, 0x98, 0xE1, 0xC5);
+DEFINE_GUID(CLSID_DirectManipulationSharedManager, 0x99793286, 0x77CC, 0x4B57, 0x96, 0xDB, 0x3B, 0x35, 0x4F, 0x6F, 0x9F, 0xB5);
+DEFINE_GUID(IID_IDirectManipulationManager, 0xFBF5D3B4, 0x70C7, 0x4163, 0x93, 0x22, 0x5A, 0x6F, 0x66, 0x0D, 0x6F, 0xBC);
+DEFINE_GUID(IID_IDirectManipulationManager2, 0xFA1005E9, 0x3D16, 0x484C, 0xBF, 0xC9, 0x62, 0xB6, 0x1E, 0x56, 0xEC, 0x4E);
+DEFINE_GUID(IID_IDirectManipulationUpdateManager, 0xB0AE62FD, 0xBE34, 0x46E7, 0x9C, 0xAA, 0xD3, 0x61, 0xFA, 0xCB, 0xB9, 0xCC);
+DEFINE_GUID(IID_IDirectManipulationViewport, 0x28B85A3D, 0x60A0, 0x48BD, 0x9B, 0xA1, 0x5C, 0xE8, 0xD9, 0xEA, 0x3A, 0x6D);
+DEFINE_GUID(IID_IDirectManipulationViewport2, 0x923CCAAC, 0x61E1, 0x4385, 0xB7, 0x26, 0x01, 0x7A, 0xF1, 0x89, 0x88, 0x2A);
+DEFINE_GUID(IID_IDmanipClassFactory, 0x00000001, 0x0000, 0x0000, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46);
+
+typedef struct IDirectManipulationManager IDirectManipulationManager;
+
+typedef struct IDirectManipulationManagerVtbl {
+	// IUnknown
+	HRESULT (STDMETHODCALLTYPE *QueryInterface) (IDirectManipulationManager *, REFIID, PPVOID);
+	ULONG (STDMETHODCALLTYPE *AddRef) (IDirectManipulationManager *);
+	ULONG (STDMETHODCALLTYPE *Release) (IDirectManipulationManager *);
+	// IDirectManipulationManager
+	HRESULT (STDMETHODCALLTYPE *Activate) (IDirectManipulationManager *, HWND);
+	HRESULT (STDMETHODCALLTYPE *Deactivate) (IDirectManipulationManager *, HWND);
+	HRESULT (STDMETHODCALLTYPE *RegisterHitTestTarget) (IDirectManipulationManager *, HWND, HWND, ULONG);
+	HRESULT (STDMETHODCALLTYPE *ProcessInput) (IDirectManipulationManager *, const MSG *, BOOL *);
+	HRESULT (STDMETHODCALLTYPE *GetUpdateManager) (IDirectManipulationManager *, REFIID, PPVOID);
+	HRESULT (STDMETHODCALLTYPE *CreateViewport) (IDirectManipulationManager *, PVOID, HWND, REFIID, PPVOID);
+	HRESULT (STDMETHODCALLTYPE *CreateContent) (IDirectManipulationManager *, PVOID, REFCLSID, REFIID, PPVOID);
+	// IDirectManipulationManager2
+	HRESULT (STDMETHODCALLTYPE *CreateBehavior) (IDirectManipulationManager *, REFCLSID, REFIID, PPVOID);
+} IDirectManipulationManagerVtbl;
+
+struct IDirectManipulationManager {
+	IDirectManipulationManagerVtbl *lpVtbl;
+};
+
+extern IDirectManipulationManagerVtbl CDirectManipulationManagerVtbl;
+extern IDirectManipulationManager CDirectManipulationManager;
+
+typedef struct IDirectManipulationUpdateManager IDirectManipulationUpdateManager;
+
+typedef struct IDirectManipulationUpdateManagerVtbl {
+	// IUnknown
+	HRESULT (STDMETHODCALLTYPE *QueryInterface) (IDirectManipulationUpdateManager *, REFIID, PPVOID);
+	ULONG (STDMETHODCALLTYPE *AddRef) (IDirectManipulationUpdateManager *);
+	ULONG (STDMETHODCALLTYPE *Release) (IDirectManipulationUpdateManager *);
+	// IDirectManipulationUpdateManager
+	HRESULT (STDMETHODCALLTYPE *RegisterWaitHandleCallback) (IDirectManipulationUpdateManager *, HANDLE, PVOID, PULONG);
+	HRESULT (STDMETHODCALLTYPE *UnregisterWaitHandleCallback) (IDirectManipulationUpdateManager *, ULONG);
+	HRESULT (STDMETHODCALLTYPE *Update) (IDirectManipulationUpdateManager *, PVOID);
+} IDirectManipulationUpdateManagerVtbl;
+
+struct IDirectManipulationUpdateManager {
+	IDirectManipulationUpdateManagerVtbl *lpVtbl;
+};
+
+extern IDirectManipulationUpdateManagerVtbl CDirectManipulationUpdateManagerVtbl;
+extern IDirectManipulationUpdateManager CDirectManipulationUpdateManager;
+
+typedef struct IDirectManipulationViewport IDirectManipulationViewport;
+
+typedef struct IDirectManipulationViewportVtbl {
+	// IUnknown
+	HRESULT (STDMETHODCALLTYPE *QueryInterface) (IDirectManipulationViewport *, REFIID, PPVOID);
+	ULONG (STDMETHODCALLTYPE *AddRef) (IDirectManipulationViewport *);
+	ULONG (STDMETHODCALLTYPE *Release) (IDirectManipulationViewport *);
+	// IDirectManipulationViewport
+	HRESULT (STDMETHODCALLTYPE *Enable) (IDirectManipulationViewport *);
+	HRESULT (STDMETHODCALLTYPE *Disable) (IDirectManipulationViewport *);
+	HRESULT (STDMETHODCALLTYPE *SetContact) (IDirectManipulationViewport *, ULONG);
+	HRESULT (STDMETHODCALLTYPE *ReleaseContact) (IDirectManipulationViewport *, ULONG);
+	HRESULT (STDMETHODCALLTYPE *ReleaseAllContacts) (IDirectManipulationViewport *);
+	HRESULT (STDMETHODCALLTYPE *GetStatus) (IDirectManipulationViewport *, PULONG);
+	HRESULT (STDMETHODCALLTYPE *GetTag) (IDirectManipulationViewport *, REFIID, PPVOID, PULONG);
+	HRESULT (STDMETHODCALLTYPE *SetTag) (IDirectManipulationViewport *, PVOID, ULONG);
+	HRESULT (STDMETHODCALLTYPE *GetViewportRect) (IDirectManipulationViewport *, RECTL *);
+	HRESULT (STDMETHODCALLTYPE *SetViewportRect) (IDirectManipulationViewport *, const RECTL *);
+	HRESULT (STDMETHODCALLTYPE *ZoomToRect) (IDirectManipulationViewport *, FLOAT, FLOAT, FLOAT, FLOAT, BOOL);
+	HRESULT (STDMETHODCALLTYPE *SetViewportTransform) (IDirectManipulationViewport *, const FLOAT *, ULONG);
+	HRESULT (STDMETHODCALLTYPE *SyncDisplayTransform) (IDirectManipulationViewport *, const FLOAT *, ULONG);
+	HRESULT (STDMETHODCALLTYPE *GetPrimaryContent) (IDirectManipulationViewport *, REFIID, PPVOID);
+	HRESULT (STDMETHODCALLTYPE *AddContent) (IDirectManipulationViewport *, PVOID);
+	HRESULT (STDMETHODCALLTYPE *RemoveContent) (IDirectManipulationViewport *, PVOID);
+	HRESULT (STDMETHODCALLTYPE *SetViewportOptions) (IDirectManipulationViewport *, ULONG);
+	HRESULT (STDMETHODCALLTYPE *AddConfiguration) (IDirectManipulationViewport *, ULONG);
+	HRESULT (STDMETHODCALLTYPE *RemoveConfiguration) (IDirectManipulationViewport *, ULONG);
+	HRESULT (STDMETHODCALLTYPE *ActivateConfiguration) (IDirectManipulationViewport *, ULONG);
+	HRESULT (STDMETHODCALLTYPE *SetManualGesture) (IDirectManipulationViewport *, ULONG);
+	HRESULT (STDMETHODCALLTYPE *SetChaining) (IDirectManipulationViewport *, ULONG);
+	HRESULT (STDMETHODCALLTYPE *AddEventHandler) (IDirectManipulationViewport *, HWND, PVOID, PULONG);
+	HRESULT (STDMETHODCALLTYPE *RemoveEventHandler) (IDirectManipulationViewport *, ULONG);
+	HRESULT (STDMETHODCALLTYPE *SetInputMode) (IDirectManipulationViewport *, ULONG);
+	HRESULT (STDMETHODCALLTYPE *SetUpdateMode) (IDirectManipulationViewport *, ULONG);
+	HRESULT (STDMETHODCALLTYPE *Stop) (IDirectManipulationViewport *);
+	HRESULT (STDMETHODCALLTYPE *Abandon) (IDirectManipulationViewport *);
+	// IDirectManipulationViewport2
+	HRESULT (STDMETHODCALLTYPE *AddBehavior) (IDirectManipulationViewport *, PVOID, PULONG);
+	HRESULT (STDMETHODCALLTYPE *RemoveBehavior) (IDirectManipulationViewport *, ULONG);
+	HRESULT (STDMETHODCALLTYPE *RemoveAllBehaviors) (IDirectManipulationViewport *);
+} IDirectManipulationViewportVtbl;
+
+struct IDirectManipulationViewport {
+	IDirectManipulationViewportVtbl *lpVtbl;
+};
+
+extern IDirectManipulationViewportVtbl CDirectManipulationViewportVtbl;
+extern IDirectManipulationViewport CDirectManipulationViewport;
+
+//
+// The class factory handed out by CoGetClassObject. Its layout matches
+// IClassFactory (5 slots); the local type keeps the stub self-contained.
+//
+
+typedef struct DMDMANIP_CLASSFACTORY DMDMANIP_CLASSFACTORY;
+
+typedef struct DMDMANIP_CLASSFACTORYVtbl {
+	// IUnknown
+	HRESULT (STDMETHODCALLTYPE *QueryInterface) (DMDMANIP_CLASSFACTORY *, REFIID, PPVOID);
+	ULONG (STDMETHODCALLTYPE *AddRef) (DMDMANIP_CLASSFACTORY *);
+	ULONG (STDMETHODCALLTYPE *Release) (DMDMANIP_CLASSFACTORY *);
+	// IClassFactory
+	HRESULT (STDMETHODCALLTYPE *CreateInstance) (DMDMANIP_CLASSFACTORY *, LPUNKNOWN, REFIID, PPVOID);
+	HRESULT (STDMETHODCALLTYPE *LockServer) (DMDMANIP_CLASSFACTORY *, BOOL);
+} DMDMANIP_CLASSFACTORYVtbl;
+
+struct DMDMANIP_CLASSFACTORY {
+	DMDMANIP_CLASSFACTORYVtbl *lpVtbl;
+};
+
+extern DMDMANIP_CLASSFACTORYVtbl CDirectManipulationClassFactoryVtbl;
+extern DMDMANIP_CLASSFACTORY CDirectManipulationManagerClassFactory;
+extern DMDMANIP_CLASSFACTORY CDirectManipulationSharedManagerClassFactory;

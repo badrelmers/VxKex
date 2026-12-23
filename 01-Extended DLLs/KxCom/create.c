@@ -168,8 +168,22 @@ KXCOMAPI HRESULT WINAPI Ext_CoGetClassObject(
 	OUT	PPVOID			ClassObject)
 {
 	HRESULT Result;
+	HRESULT DmanipResult;
 
 	EnsureCOMInitialized();
+
+	//
+	// Serve the Direct Manipulation class factories locally; see dmanip.c.
+	//
+
+	if (DmanipTryServeGetClassObject(
+		RefCLSID,
+		ClassContext,
+		RefIID,
+		ClassObject,
+		&DmanipResult)) {
+		return DmanipResult;
+	}
 
 	Result = CoGetClassObject(
 		RefCLSID,

@@ -257,6 +257,14 @@ VOID KexCfgHandleCommandLine(
 			KexCfgParseBooleanParameter(Parameter);
 	}
 
+	Parameter = StringFindI(CommandLine, L"/DISABLEDIRECTMANIPULATION:");
+	if (Parameter) {
+		Parameter += StringLiteralLength(L"/DISABLEDIRECTMANIPULATION:");
+
+		Configuration.IfeoParameters.DisableDirectManipulation =
+			KexCfgParseBooleanParameter(Parameter);
+	}
+
 	//
 	// Handle /WINVERSPOOF
 	//

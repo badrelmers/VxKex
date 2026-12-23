@@ -181,7 +181,7 @@ INT_PTR CALLBACK VklDialogProc(
 				GetWindowRect(Window, &WindowRect);
 				WindowWidth = WindowRect.right - WindowRect.left;
 				CollapsedWindowHeight = WindowRect.bottom - WindowRect.top;
-				ExpandedWindowHeight = CollapsedWindowHeight + DpiScaleY(131);
+				ExpandedWindowHeight = CollapsedWindowHeight + DpiScaleY(151);
 			}
 
 			//

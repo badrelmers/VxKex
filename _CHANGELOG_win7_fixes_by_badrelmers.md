@@ -23,6 +23,7 @@ The series so far:
 | 0013 | `0013-wgl-diagnostics-round.patch` | Corrected log12 diagnosis, WGL instrumentation (context creation/make-current/attribs), media factory failure source, kxuser hook marker |
 | 0014 | `0014-kxdx-wgl-core-profile-version-swapchain-fallback.patch` | Core-profile WGL contexts (NoteCraft), CreateSwapChainForHwnd fallback (Zed) |
 | 0015 | `0015-kxdx-legacy-swapchain-flags-fix-v2.patch` | Zed 0x887A0001 root cause: the legacy translation passed an uninitialized `Flags` field; KxDx build marker banner; v2: clean `git apply` + C4273 compile fix |
+| 0016 | `0016-kxcom-dmanip.patch` | Direct Manipulation COM classes served inside KxCom (Zed `REGDB_E_CLASSNOTREG` at window creation); `Disable Direct Manipulation` configuration switch |
 
 Each patch applies on top of the previous one, in the numbered order.
 
@@ -818,5 +819,92 @@ The original delivery did not apply with git and did not compile:
 No functional change. Superseded files: `0015-kxdx-legacy-swapchain-flags-fix.patch`
 and `0015-files.zip`; use `0015-kxdx-legacy-swapchain-flags-fix-v2.patch` /
 `0015-files-v2.zip`.
+
+## Patch 0016 - Direct Manipulation served inside VxKex (KxCom)
+
+Zed's GPUI creates a Direct Manipulation handler for every window
+(`DirectManipulationHandler::new(hwnd, scale_factor)`), whose constructor
+calls `CoCreateInstance(CLSID_DirectManipulationManager, ...)`. Windows 7
+has no directmanipulation.dll, the class is not registered at all, the call
+fails with `REGDB_E_CLASSNOTREG` (0x80040154), and Zed aborts window
+creation with "failed to open a window: initializing Direct Manipulation".
+The log18 round shows the same class being created through the foreign
+dmanip-stub.dll which an earlier round installed next to Zed
+(`The DLL dmanip-stub.dll was mapped // E:\_TODO\+TODO\Zed\dmanip-stub.dll`,
+followed by the `Created COM object ({54E211B6-...}, {FBF5D3B4-...})`
+entry - the manager CLSID and `IID_IDirectManipulationManager`).
+
+This patch moves the stub into VxKex itself, exactly where the series puts
+every other missing capability. KxCom already replaces ole32.dll and already
+funnels `CoCreateInstance`, `CoCreateInstanceEx` and `CoGetClassObject`
+through `Ext_CoCreateInstance`/`Ext_CoCreateInstanceEx`/
+`Ext_CoGetClassObject` (`KxCom/create.c`), so the Direct Manipulation
+classes are now served before the call ever reaches the real
+ole32/registry machinery:
+
+- `CLSID_DirectManipulationManager` ({54E211B6-3650-4F75-8334-FA359598E1C5})
+  produces the manager singleton, whose `QueryInterface` serves
+  `IUnknown`, `IID_IDirectManipulationManager` ({FBF5D3B4-...}) and
+  `IID_IDirectManipulationManager2` ({FA1005E9-...}).
+- `CLSID_DirectManipulationSharedManager` ({99793286-77CC-4B57-96DB-3B354F6F9FB5})
+  produces the update manager singleton (`IID_IDirectManipulationUpdateManager`,
+  {B0AE62FD-...}).
+- The manager's `GetUpdateManager` and `CreateViewport` hand out the
+  update manager and the viewport singletons (`IID_IDirectManipulationViewport`
+  {28B85A3D-...} and `IID_IDirectManipulationViewport2` {923CCAAC-...});
+  `CoGetClassObject` gets a per-CLSID class factory whose `CreateInstance`
+  produces the matching singleton.
+- `IDirectManipulationManager3` is deliberately NOT served: only the
+  Manager/Manager2/UpdateManager/Viewport/Viewport2 slot layouts were
+  verified (Windows 10 SDK `directmanipulation.h` + the mingw-w64
+  `directmanipulation.idl`) and are enforced by compile-time vtable size
+  checks in `KxCom/dmanip.c` (11/6/34/5 slots). A request for an
+  unverified IID fails cleanly with `E_NOINTERFACE` and a log warning.
+
+Every method of the served objects succeeds and does nothing - the same
+inert behavior as the standalone stub round, which Zed ran with:
+`ProcessInput` reports the message as not handled (the application's own
+input path continues), `GetStatus` reports `DIRECTMANIPULATION_READY` (5),
+`AddEventHandler` keeps a reference to the caller's handler object (it is
+never called into - no gesture events are ever delivered), and
+`CreateContent`/`CreateBehavior`/`GetPrimaryContent` return
+`E_NOINTERFACE` (there is no content on a Windows 7 stub). Ordinary
+mouse-wheel scrolling does not go through Direct Manipulation and is
+unaffected; precision-touchpad pan/zoom gestures are the only capability
+that stays missing.
+
+The interception is gated like ConPTY: the new
+`KEX_DISABLEDIRECTMANIPULATION` IFEO value (default off = stub active) is
+carried by `00-Common Headers/KexIfeo.h`, exposed as the new "Disable
+Direct Manipulation support" checkbox in the Explorer property sheet
+(KexShlEx) and the VxKex Loader GUI (VxKexLdr, whose options panel grows by
+one row), as the `/DISABLEDIRECTMANIPULATION` boolean of `KexCfg`, and
+through `KxCfgHlp` elevation (the preserved-configuration version is
+bumped to 4). KexCfg's property-sheet checkboxes were compacted from
+12-unit to 10-unit vertical spacing so the sixth checkbox fits inside the
+unchanged "Advanced options" group box.
+
+Every served object writes one information entry into the VxKex log naming
+the class, the IID and the HRESULT, in the same style as the patch-0010
+export stubs.
+
+**Removal of the standalone stub**: once this patch is deployed, the
+foreign `dmanip-stub.dll` and its `HKCU\Software\Classes\CLSID\{54E211B6-...}`
+registration are obsolete. The in-process interception runs *before* any
+registry lookup, so the stub entry is dead weight - remove it
+(`dmanip-stub-uninstall.reg` from the earlier round deletes the registry
+key; delete `E:\_TODO\+TODO\Zed\dmanip-stub.dll` manually) so a stale
+stub cannot confuse future diagnosis. Running the old
+`dmanip-stub-HKCU.reg` again after this patch is never needed and has no
+effect on the in-process serving.
+
+12 files changed: `01-Extended DLLs/KxCom/dmanip.c` (new),
+`01-Extended DLLs/KxCom/create.c`, `01-Extended DLLs/KxCom/kxcomp.h`,
+`01-Extended DLLs/KxCom/KxCom.vcxproj`, `01-Extended DLLs/KxCom/KxCom.vcxproj.filters`,
+`00-Common Headers/KxCom.h`, `00-Common Headers/KexIfeo.h`,
+`KexCfg/cmdline.c`, `KxCfgHlp/elevate.c`, `KxCfgHlp/preserve.c`,
+`KexShlEx/gui.c`, `KexShlEx/KexShlEx.rc`, `KexShlEx/resource.h`,
+`VxKexLdr/gui.c`, `VxKexLdr/VxKexLdr.rc`, `VxKexLdr/resource.h`, plus
+this changelog and the readme.
 
 by badrelmers

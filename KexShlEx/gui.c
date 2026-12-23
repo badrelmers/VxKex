@@ -182,6 +182,12 @@ INT_PTR CALLBACK DialogProc(
 			L"correctly. If you would like to use a third-party pseudo console instead, you "
 			L"may disable this support."));
 
+		ToolTip(Window, IDDISABLEDIRECTMANIP, _(
+			L"Applications with touch support (Zed) create a Direct Manipulation COM object "
+			L"at startup, which does not exist on Windows 7. VxKex serves an inert stub so "
+			L"these applications start. Disable it to use a third-party Direct Manipulation "
+			L"implementation instead."));
+
 		SetFocus(GetDlgItem(Window, IDUSEVXKEX));
 		return FALSE;
 	} else if (Message == WM_COMMAND && LOWORD(WParam) == IDOPENREGEDIT) {

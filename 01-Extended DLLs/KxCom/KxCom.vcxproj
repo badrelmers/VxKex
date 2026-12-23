@@ -237,6 +237,7 @@
   <ItemGroup>
     <ClCompile Include="actfact.c" />
     <ClCompile Include="create.c" />
+    <ClCompile Include="dmanip.c" />
     <ClCompile Include="glprstat.c" />
     <ClCompile Include="dllmain.c" />
     <ClCompile Include="forwards.c" />

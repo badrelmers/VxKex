@@ -51,6 +51,7 @@ IFEO_PARAMETER(KEX_WIN_VER_SPOOF,	WinVerSpoof,				REG_DWORD)
 IFEO_PARAMETER(ULONG,				StrongVersionSpoof,			REG_DWORD) // KEX_STRONGSPOOF_*
 IFEO_PARAMETER(ULONG,				DisableConsoleEnhancements,	REG_DWORD) // boolean
 IFEO_PARAMETER(ULONG,						DisableConPTY,					REG_DWORD) // boolean
+IFEO_PARAMETER(ULONG,						DisableDirectManipulation,			REG_DWORD) // boolean
 IFEO_PARAMETER(ULONG,				TlsForceEnabledProtocols,	REG_DWORD) // SP_PROT_*
 IFEO_PARAMETER(ULONG,				TlsForceDisabledProtocols,	REG_DWORD) // SP_PROT_*
 IFEO_PARAMETER(IFEO_PATH_BUFFER,	DllRewriteEntries,			REG_SZ)

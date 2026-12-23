@@ -20,6 +20,10 @@ which makes modern applications start and work on Windows 7:
   capture (patch 0004).
 - **Storage streams** - `CreateRandomAccessStreamOnFile` and its two
   sibling exports, used by NoteCraft's print pipeline (patch 0004).
+- **Direct Manipulation** - the `DirectManipulationManager` COM classes
+  which Zed creates for every window, served inside KxCom so startup
+  succeeds and no foreign stub DLL or registry entry is needed
+  (patch 0016).
 
 Additional per-topic documentation: `README-CONPTY.md` (ConPTY and the
 D3D11 interop, at the repository root) and
@@ -47,6 +51,8 @@ git apply 0012-kxdx-wgl-createwindowex-swapchain.patch
 git apply 0013-wgl-diagnostics-round.patch
 git apply 0014-kxdx-wgl-core-profile-version-swapchain-fallback.patch
 git apply 0015-kxdx-legacy-swapchain-flags-fix-v2.patch
+git apply 0016-kxcom-dmanip.patch
+git apply 0017-build-ship-kexconpty-agent.patch
 ```
 
 (or `git am <patch>` if you want them as commits). The numbered series is
@@ -324,6 +330,19 @@ to the series the same way `FlsGetValue2` was.
   observed. If a loader reports one of them, send the dialog text and it
   will be added.
 
+- **Direct Manipulation (patch 0016)** is served as inert in-process
+  stubs: precision-touchpad pan/zoom gestures are never delivered (they
+  are the only capability the applications use Direct Manipulation for);
+  ordinary mouse-wheel scrolling is unaffected. `IDirectManipulationManager3`
+  is not served - only the Manager/Manager2/UpdateManager/Viewport/Viewport2
+  layouts are verified; requests fail with `E_NOINTERFACE` and a log
+  warning. After deploying patch 0016, remove the standalone stub from the
+  earlier round (`dmanip-stub.dll` next to Zed + its
+  `HKCU\Software\Classes\CLSID\{54E211B6-...}` registration, deleted by
+  `dmanip-stub-uninstall.reg`) - the in-process interception runs before any
+  registry lookup, so the old entry is dead weight which can only confuse
+  future diagnosis.
+
 ## Testing after patch 0014 (core profile WGL + swap chain fallback)
 
 1. **NoteCraft**: run `notecraft.exe` as before (no `WGPU_BACKEND` needed).
@@ -406,3 +425,24 @@ forwarders and the d3d12 ordinals). It carries no version resource
 (right-click -> Properties -> Details shows nothing); the log marker is
 the intended freshness indicator. When the full CI/VS2010 build of
 patch 0015 is deployed later, the overlay copy is simply replaced by it.
+
+## Testing after patch 0016 (Direct Manipulation served inside KxCom)
+
+1. Rebuild and redeploy the whole Kex64 directory (the change is in
+   `kxcom.dll`; `KexDll` and the GUI tools also changed).
+2. Remove the standalone stub from the earlier round first, or at least
+   do not rely on it: run `dmanip-stub-uninstall.reg` (deletes the
+   `HKCU\Software\Classes\CLSID\{54E211B6-...}` key) and delete
+   `dmanip-stub.dll` from the Zed folder. The KxCom interception runs
+   before any registry lookup, so the stub is ignored either way - but a
+   stale `The DLL dmanip-stub.dll was mapped` log line would mislead the
+   next diagnosis round.
+3. Start Zed with VxKex enabled. The VxKex log must contain
+   `Served the Direct Manipulation stub class DirectManipulationManager`
+   (with the IID `{FBF5D3B4-...}`) instead of the foreign stub's DLL
+   mapping entry, and Zed must reach window creation without the
+   "initializing Direct Manipulation" failure.
+4. The "Disable Direct Manipulation support" checkbox is on the Explorer
+   property sheet and the VxKex Loader options panel; with it enabled
+   (checked), the stub is bypassed and the log entry from step 3
+   disappears, reproducing the pre-0016 behavior.
