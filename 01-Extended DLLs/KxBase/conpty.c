@@ -441,6 +441,21 @@ KXBASEAPI HRESULT WINAPI CreatePseudoConsole(
 	}
 
 	//
+	// 0019: diagnostic instrumentation. Log the entry so that a crash
+	// between this point and the "returning" log at the end can be
+	// attributed correctly.
+	//
+
+	KexLogDebugEvent(
+			L"CreatePseudoConsole: entry (size %u x %u, input handle %p, "
+			L"output handle %p, flags 0x%lx)",
+			(ULONG) Size.X,
+			(ULONG) Size.Y,
+			InputHandle,
+			OutputHandle,
+			Flags);
+
+	//
 	// Create the pseudo console object early so that cleanup is simple.
 	//
 
@@ -723,6 +738,11 @@ KXBASEAPI HRESULT WINAPI CreatePseudoConsole(
 
 			goto CleanupFailure;
 		}
+
+			KexLogDebugEvent(
+					L"CreatePseudoConsole: the ConPTY agent (PID %lu) signaled "
+					L"readiness; handing the pseudo console to the caller",
+					ProcessInfo.dwProcessId);
 	}
 
 	Object->AgentPid = ProcessInfo.dwProcessId;
@@ -749,6 +769,16 @@ KXBASEAPI HRESULT WINAPI CreatePseudoConsole(
 		(ULONG) Size.X,
 		(ULONG) Size.Y,
 		Object->AgentPid);
+
+	//
+	// 0019: diagnostic instrumentation. This is the very last statement
+	// before the function returns to the caller. If the debug log ends
+	// with the "Created pseudo console" line but not with this one, the
+	// process died inside this function's epilogue (e.g. a /GS stack
+	// cookie check) and not in the caller.
+	//
+
+	KexLogDebugEvent(L"CreatePseudoConsole: returning S_OK to the caller");
 
 	return S_OK;
 
@@ -906,6 +936,16 @@ STATIC BOOL ConptySpawnClientProcess(
 	RestoreConsole = FALSE;
 	RestoreConsolePid = 0;
 
+	//
+	// 0019: diagnostic instrumentation.
+	//
+
+	KexLogDebugEvent(
+			L"ConptySpawnClientProcess: entry; will attach this process to "
+			L"the agent console (agent PID %lu), currently has a console: %u",
+			Object->AgentPid,
+			HadConsole);
+
 	if (HadConsole) {
 		ConsolePidCount = GetConsoleProcessList(
 			ConsolePids,
@@ -963,6 +1003,14 @@ STATIC BOOL ConptySpawnClientProcess(
 	CreationFlags &= ~(ULONG) (DETACHED_PROCESS | CREATE_NEW_CONSOLE |
 		CREATE_NO_WINDOW);
 
+	//
+	// 0019: diagnostic instrumentation.
+	//
+
+	KexLogDebugEvent(
+			L"ConptySpawnClientProcess: attached to the agent console; "
+			L"spawning the client process");
+
 	Success = CreateProcessW(
 		ApplicationName,
 		CommandLine,
@@ -976,6 +1024,16 @@ STATIC BOOL ConptySpawnClientProcess(
 		ProcessInformation);
 
 	CreateProcessError = GetLastError();
+
+	//
+	// 0019: diagnostic instrumentation.
+	//
+
+	KexLogDebugEvent(
+			L"ConptySpawnClientProcess: CreateProcessW returned %u, "
+			L"last error %lu; restoring console attachment",
+			Success,
+			CreateProcessError);
 
 	//
 	// Restore the caller's console attachment.
@@ -1050,6 +1108,19 @@ STATIC BOOL ConptyCreateProcessWorker(
 			PseudoConsole = NULL;
 		}
 
+			//
+			// 0019: diagnostic instrumentation. Log the attribute list we
+			// looked up and what the shadow table returned for it, so that a
+			// mismatch between the list UpdateProcThreadAttribute saw and the
+			// list CreateProcess sees is visible in the log.
+			//
+
+			KexLogDebugEvent(
+					L"Ext_CreateProcess: extended startup info present; "
+					L"attribute list %p, shadow lookup result %p",
+					AttributeList,
+					PseudoConsole);
+
 		if (PseudoConsole != NULL && ConptyIsEnabled()) {
 			*SpawnedWithPseudoConsole = TRUE;
 
@@ -1101,6 +1172,19 @@ KXBASEAPI BOOL WINAPI Ext_CreateProcessW(
 {
 	BOOL Success;
 	BOOL SpawnedWithPseudoConsole;
+
+	//
+	// 0019: diagnostic instrumentation. Entry log, emitted before any real
+	// work, so a crash inside the console attachment dance or inside the
+	// real CreateProcessW is distinguishable from a crash before this
+	// function was ever entered.
+	//
+
+	KexLogDebugEvent(
+			L"Ext_CreateProcessW: entry (flags 0x%lx, cb %lu, inherit %u)",
+			CreationFlags,
+			StartupInfo != NULL ? StartupInfo->cb : 0,
+			InheritHandles);
 
 	Success = ConptyCreateProcessWorker(
 		ApplicationName,
