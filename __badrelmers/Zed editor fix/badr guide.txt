@@ -1,0 +1,2 @@
+put dmanip-stub.dll nead zed.exe and run dmanip-stub-HKCU.reg , that s all, now zed runs correctly, 
+when i open terminal of zed ,zed crashes , but it s optional anyway, everything else works fine thanks to God
