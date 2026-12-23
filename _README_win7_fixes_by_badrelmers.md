@@ -469,3 +469,32 @@ setup archive never carried it, and `CreatePseudoConsole` failed with
    collect a login-shell environment; it is unrelated to the terminal
    shell setting), and `Zed.exe --crash-handler <dir>` is Zed's standby
    crash-handler process - both are expected and harmless.
+
+## Testing after patch 0018 (the Direct Manipulation funnel)
+
+The log19 round: with 0017 installed, Zed failed to start at all -
+"Zed failed to open a window: initializing Direct Manipulation /
+Class not registered (0x80040154)". The log showed the request reaching
+KxCom (`ole32.dll -> kxcom` rewritten, then `KxCom\create.c:131
+(Ext_CoCreateInstance)] Failure to create COM object ({54E211B6-3650-
+4F75-8334-FA359598E1C5}, {FBF5D3B4-70C7-4163-9322-5A6F660D6FBC}) //
+HRESULT error code: 0x80040154` - that pair is
+CLSID_DirectManipulationManager / IID_IDirectManipulationManager) and
+no `Served the Direct Manipulation stub` entry: 0016 had wired its
+funnel into CoGetClassObject only, while Zed calls plain
+CoCreateInstance.
+
+1. Apply patch 0018, rebuild, reinstall.
+2. Start Zed with VxKex enabled: the window must open now. In the vxkex
+   log, `dmanip.c` must show `Served the Direct Manipulation stub class
+   DirectManipulationManager` where the `0x80040154` failure used to
+   be.
+3. Open the integrated terminal to exercise the shipped ConPTY agent
+   (0017): a shell prompt must appear.
+4. Optional gate check: enable `Disable Direct Manipulation` for
+   Zed.exe in the VxKex property sheet and start Zed - it must fail
+   with the `0x80040154` window error again; untick it and Zed starts.
+5. Build hygiene: the CI workflow builds the ref it is triggered for
+   (pushes to `playground`, or a tag). Make sure the ref being built
+   contains the whole series - at the time of writing, `master` has
+   patches 0001-0018 while the `playground` branch has none of them.

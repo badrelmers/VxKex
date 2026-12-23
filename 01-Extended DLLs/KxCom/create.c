@@ -99,15 +99,30 @@ KXCOMAPI HRESULT WINAPI Ext_CoCreateInstance(
 	OUT	PPVOID		Instance)
 {
 	HRESULT Result;
+	HRESULT DmanipResult;
 
 	EnsureCOMInitialized();
 
-	Result = CoCreateInstance(
+	//
+	// Serve the Direct Manipulation classes locally; see dmanip.c.
+	//
+
+	if (DmanipTryServeCoCreateInstance(
 		RefCLSID,
 		OuterUnknown,
 		ClassContext,
 		RefIID,
-		Instance);
+		Instance,
+		&DmanipResult)) {
+		Result = DmanipResult;
+	} else {
+		Result = CoCreateInstance(
+			RefCLSID,
+			OuterUnknown,
+			ClassContext,
+			RefIID,
+			Instance);
+	}
 
 	if (KexIsDebugBuild) {
 		LPOLESTR RefCLSIDAsString;
@@ -146,16 +161,31 @@ KXCOMAPI HRESULT WINAPI Ext_CoCreateInstanceEx(
 	IN OUT	MULTI_QI		*Interfaces)
 {
 	HRESULT Result;
+	HRESULT DmanipResult;
 
 	EnsureCOMInitialized();
 
-	Result = CoCreateInstanceEx(
+	//
+	// Serve the Direct Manipulation classes locally; see dmanip.c.
+	//
+
+	if (DmanipTryServeCoCreateInstanceEx(
 		RefCLSID,
 		OuterUnknown,
 		ClassContext,
-		ServerInfo,
 		NumberOfInterfaces,
-		Interfaces);
+		Interfaces,
+		&DmanipResult)) {
+		Result = DmanipResult;
+	} else {
+		Result = CoCreateInstanceEx(
+			RefCLSID,
+			OuterUnknown,
+			ClassContext,
+			ServerInfo,
+			NumberOfInterfaces,
+			Interfaces);
+	}
 
 	return Result;
 }
