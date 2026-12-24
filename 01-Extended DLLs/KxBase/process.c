@@ -291,9 +291,19 @@ TryAgain:
 
 						HPCON PseudoConsole;
 
-						PseudoConsole = *(HPCON *) Value;
+						//
+						// 0021: applications pass the pseudo console as the attribute value
+						// in one of two ways: the documented kernel32 contract (lpValue
+						// points at the HPCON) or the Microsoft ConPTY sample convention
+						// (lpValue is the HPCON itself, as Windows Terminal and alacritty -
+						// the terminal backend Zed embeds - pass it). Both are accepted; a
+						// value carrying no pseudo console is ignored instead of faulting
+						// the process. See ConptyPseudoConsoleFromAttributeValue.
+						//
 
-						if (ConptyIsValidPseudoConsole(PseudoConsole)) {
+						PseudoConsole = ConptyPseudoConsoleFromAttributeValue(Value);
+
+						if (PseudoConsole != NULL) {
 							ConptyRegisterPseudoConsoleAttribute(
 								AttributeList,
 								PseudoConsole);

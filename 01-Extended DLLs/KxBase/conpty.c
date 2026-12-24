@@ -149,6 +149,115 @@ BOOLEAN ConptyIsValidPseudoConsole(
 }
 
 //
+// Returns TRUE if [Address, Address + Size) is committed and readable.
+// Used to guard the validation of candidate pseudo console values passed
+// to UpdateProcThreadAttribute, so that a bogus attribute value can never
+// fault the process. (0021)
+//
+
+STATIC BOOLEAN ConptyIsReadableMemory(
+	IN         PVOID  Address,
+	IN         SIZE_T Size)
+{
+	MEMORY_BASIC_INFORMATION MemoryInfo;
+	SIZE_T BytesReturned;
+
+	if (Address == NULL) {
+		return FALSE;
+	}
+
+	BytesReturned = VirtualQuery(
+		Address,
+		&MemoryInfo,
+		sizeof(MemoryInfo));
+
+	if (BytesReturned != sizeof(MemoryInfo)) {
+		return FALSE;
+	}
+
+	if (MemoryInfo.State != MEM_COMMIT) {
+		return FALSE;
+	}
+
+	if (MemoryInfo.Protect & (PAGE_NOACCESS | PAGE_GUARD)) {
+		return FALSE;
+	}
+
+	//
+	// The whole range must lie inside the region VirtualQuery described,
+	// so the caller's read can never cross into a neighboring region.
+	//
+
+	if ((ULONG_PTR) Address + Size >
+		(ULONG_PTR) MemoryInfo.BaseAddress + MemoryInfo.RegionSize) {
+		return FALSE;
+	}
+
+	return TRUE;
+}
+
+//
+// Determine the pseudo console an application handed to
+// UpdateProcThreadAttribute as the attribute value. Returns NULL if the
+// value carries no recognizable pseudo console.
+//
+// Applications pass the HPCON in one of two ways:
+//
+//  1. The documented UpdateProcThreadAttribute contract -
+//     lpValue points at the attribute value, i.e. &hPC.
+//
+//  2. The Microsoft "Creating a Pseudoconsole session" sample
+//     convention - lpValue is the HPCON itself. Windows Terminal and
+//     alacritty (the terminal backend Zed embeds) pass it this way.
+//
+// The candidates are only dereferenced after a ConptyIsReadableMemory
+// guard, so a bogus attribute value can never fault the process. (0021:
+// previously the value was always read as *(HPCON *) lpValue; under the
+// sample convention that reads the first 8 bytes of the CONPTY_OBJECT -
+// Magic | (AgentPid << 32) - as the HPCON, and validating that garbage
+// pointer faulted kxbase at the Object->Magic read (RVA 0x1872), taking
+// the whole application down the moment it opened a terminal panel.)
+//
+
+HPCON ConptyPseudoConsoleFromAttributeValue(
+	IN         PVOID  Value)
+{
+	HPCON Candidates[2];
+	ULONG Index;
+
+	//
+	// The sample convention first: it needs only one dereference when it
+	// matches. (A heap allocated CONPTY_OBJECT is 16 byte aligned and the
+	// magic's low nibble is 0xB, so the first ULONG of a pointer to an HPCON
+	// variable - the documented convention - can never look like the magic.)
+	//
+
+	Candidates[0] = (HPCON) Value;
+
+	//
+	// The documented contract: lpValue points at the HPCON.
+	//
+
+	Candidates[1] = NULL;
+	if (ConptyIsReadableMemory(Value, sizeof(HPCON))) {
+		Candidates[1] = *(HPCON *) Value;
+	}
+
+	for (Index = 0; Index < (sizeof(Candidates) / sizeof(Candidates[0])); ++Index) {
+		PCONPTY_OBJECT Object;
+
+		Object = (PCONPTY_OBJECT) Candidates[Index];
+
+		if (ConptyIsReadableMemory((PVOID) Object, sizeof(Object->Magic)) &&
+			Object->Magic == KEXCONPTY_OBJECT_MAGIC) {
+			return (HPCON) Object;
+		}
+	}
+
+	return NULL;
+}
+
+//
 // Record an association between a caller's attribute list and a pseudo
 // console. If an entry for the same attribute list pointer already exists
 // (e.g. the caller recycled heap memory for a new attribute list), it is

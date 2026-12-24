@@ -196,6 +196,9 @@ BOOLEAN ConptyIsEnabled(
 BOOLEAN ConptyIsValidPseudoConsole(
 	IN	HPCON	PseudoConsole);
 
+HPCON ConptyPseudoConsoleFromAttributeValue(
+	IN	PVOID	Value);
+
 VOID ConptyRegisterPseudoConsoleAttribute(
 	IN	PPROC_THREAD_ATTRIBUTE_LIST	AttributeList,
 	IN	HPCON						PseudoConsole);
