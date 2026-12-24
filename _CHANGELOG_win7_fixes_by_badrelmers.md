@@ -30,6 +30,7 @@ The series so far:
 | 0020 | `0020-kxbase-conpty-resize-close-writefile-fix.patch` | `ResizePseudoConsole`/`ClosePseudoConsole` access violation fixed: the control-message `WriteFile` passed NULL as the byte count; conpty-probe v3 |
 | 0021 | `0021-kxbase-conpty-upta-both-conventions.patch` | The Zed APPCRASH fix (`kxbase.DLL+0x1872`): `UpdateProcThreadAttribute` now accepts the HPCON both as the lpValue itself (MS sample / alacritty) and behind a pointer (documented contract), validated under a VirtualQuery guard |
 | 0022 | `0022-kxbase-conpty-client-stdhandles-fix.patch` | The PowerShell 5.1 CLR20r3 fix (terminal shells): `ConptySpawnClientProcess` clears `STARTF_USESTDHANDLES` when the terminal front end (alacritty / Windows Terminal / node-pty) left the std handles NULL, so the client's console supplies real std handles |
+| 0023 | `0023-kxuser-uxtheme-openthemedatafordpi.patch` | rscode (Electron): the `uxtheme.dll` import is rewritten to `kxuser`, which forwards the whole pre-Win10 uxtheme export set to the real DLL and implements `OpenThemeDataForDpi` (Windows 10 1607) on top of `OpenThemeData` |
 
 Each patch applies on top of the previous one, in the numbered order.
 
@@ -1191,3 +1192,57 @@ includes its changelog and readme hunks again.
 
 1 file changed: `01-Extended DLLs\KxBase\conpty.c` (plus this
 changelog and the readme, delivered with this patch).
+
+
+## Patch 0023 - rscode died on OpenThemeDataForDpi (uxtheme.dll)
+
+The log27 round: rscode (github.com/rokartur/rscode, an Electron / VS Code
+fork) refuses to start on Windows 7 + VxKex. Its debug log ends with the
+VxKex hard error handler reporting STATUS_ENTRYPOINT_NOT_FOUND with
+
+    StringParameter1: "OpenThemeDataForDpi"
+    StringParameter2: "uxtheme.dll"
+
+- the exact "The procedure entry point OpenThemeDataForDpi could not be
+located in the dynamic link library uxtheme.dll" dialog. This is a static
+import: the loader resolves it during process initialization, before a
+single instruction of rscode runs, and OpenThemeDataForDpi is a Windows 10
+1607 export (per-monitor-DPI theme handles) which the Windows 7 uxtheme.dll
+does not have. uxtheme.dll was also absent from the DLL rewrite table in
+KexDll (kernel32, user32, ole32, ... are redirected; uxtheme was simply
+never needed until now), so the import resolved against the real Win7
+uxtheme.dll and the process died.
+
+The fix gives uxtheme.dll the same treatment mmdevapi.dll already gets for
+ActivateAudioInterfaceAsync (the comment in redirects.h documents that
+precedent): the uxtheme import is rewritten to kxuser, which now carries
+the uxtheme additions (uxtheme.c in KxUser). kxuser forwards the entire
+uxtheme export set which predates Windows 10 to the genuine uxtheme.dll -
+the forwarder list is generated from a Windows 10 19041 uxtheme export
+table, which is a strict superset of the Windows 7 one, because the
+uxtheme export set only ever grows from one Windows version to the next
+(forwarding an export Windows 7 lacks is harmless: it only matters if
+something imports it, and then the outcome is the same as before the
+redirection). The one deliberate omission, OpenThemeDataForDpi, is
+implemented on top of the real OpenThemeData: Windows 7 visual styles are
+never scaled per monitor, so the DPI argument has no observable meaning
+there and is ignored. The real OpenThemeData is resolved dynamically
+(GetModuleHandleW, falling back to LoadLibraryW - the DLL rewrite only
+rewrites import-table DLL names in place, so a runtime load always
+resolves the genuine uxtheme.dll, the same way KxMi's audio.c resolves
+the real ole32.dll), because kxuser loads in every process that imports
+user32 and must not gain a static uxtheme dependency.
+
+Two notes. The forwarders are name-based, like the rest of the kxuser
+forwarding surface (forwards.c is user32-name-based the same way); an
+application importing uxtheme exports by ordinal would not be covered -
+but MSVC-, MinGW- and Rust-produced import tables import by name, and
+rscode's own hard error message names the function, proving its import is
+by name. And rebuilding this patch requires both KexDll (redirects.h) and
+KxUser (uxtheme.c + the def/vcxproj wiring); both DLLs must be redeployed.
+
+5 files changed: `KexDll\redirects.h`, `01-Extended DLLs\KxUser\uxtheme.c`
+(new), `01-Extended DLLs\KxUser\kxuser.def`,
+`01-Extended DLLs\KxUser\KxUser.vcxproj`,
+`01-Extended DLLs\KxUser\KxUser.vcxproj.filters` (plus this changelog and
+the readme, delivered with this patch).

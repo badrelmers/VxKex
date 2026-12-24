@@ -30,6 +30,13 @@ STATIC CONST UNICODE_STRING DllRedirects[][2] = {
 	DLL_REDIRECT("user32",										"kxuser"			)
 	DLL_REDIRECT("gamemode",									"kxuser"			)
 	DLL_REDIRECT("gamingtcui",									"kxuser"			)
+
+	// uxtheme.dll exists on Windows 7, but OpenThemeDataForDpi (which
+	// Chromium/Electron applications - e.g. rscode, VS Code - import
+	// statically) was added in Windows 10 1607. kxuser implements that
+	// export (uxtheme.c in KxUser); the rest of uxtheme.dll's exports are
+	// forwarded to the real DLL (also in uxtheme.c).
+	DLL_REDIRECT("uxtheme",											"kxuser"			)
 	
 	DLL_REDIRECT("combase",										"kxcom"				)
 	DLL_REDIRECT("ole32",										"kxcom"				)

@@ -68,6 +68,9 @@
     <ClCompile Include="stream.c">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="uxtheme.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <None Include="kxuser.def">

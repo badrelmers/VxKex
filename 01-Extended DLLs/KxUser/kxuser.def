@@ -145,3 +145,9 @@ EXPORTS
         PeekMessageW            = Ext_PeekMessageW
         DefWindowProcA          = Ext_DefWindowProcA
         DefWindowProcW          = Ext_DefWindowProcW
+
+        ;;
+        ;; uxtheme.c
+        ;;
+
+        OpenThemeDataForDpi

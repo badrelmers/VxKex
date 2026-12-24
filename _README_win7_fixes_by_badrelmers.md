@@ -585,3 +585,26 @@ PowerShell down (CLR20r3).
    the small minidump produced after the LocalDumps-Mini.reg switch, or
    run DumpInfo.ps1 against the existing big dump and upload its output
    text file.
+
+## Testing after patch 0023 (uxtheme / OpenThemeDataForDpi)
+
+The log27 round: rscode (github.com/rokartur/rscode, an Electron / VS Code
+fork) refused to start - the VxKex hard error handler logged
+STATUS_ENTRYPOINT_NOT_FOUND naming OpenThemeDataForDpi in uxtheme.dll, a
+Windows 10 1607 export which the Windows 7 uxtheme.dll does not have, and a
+static import which the loader resolves before any rscode code runs.
+
+1. Apply 0023, rebuild and redeploy both `KexDll` (redirects.h) and
+   `KxUser` (uxtheme.c, kxuser.def, the vcxproj wiring) into `Kex64` (and
+   `Kex32` if you build it).
+2. Run rscode: it must get past the entry-point failure and reach its
+   window. If another "procedure entry point could not be located" hard
+   error appears for a different API, note the DLL and the function name
+   from the VxKex log (the hard error entry lists them) - Electron apps
+   can carry more Windows 10 imports, and each one gets the same treatment
+   in the next patch.
+3. Sanity-check the redirection against apps that already work: any other
+   Chromium/Electron app (Firefox, Chrome-based browsers) and any themed
+   Win32 app must still render themed UI - the forwarder set is a superset
+   of the Windows 7 uxtheme export table, so nothing that resolved before
+   the redirection may change behavior.

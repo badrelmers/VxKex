@@ -246,6 +246,7 @@
     <ClCompile Include="winmsg.c" />
     <ClCompile Include="createwnd.c" />
     <ClCompile Include="stream.c" />
+    <ClCompile Include="uxtheme.c" />
   </ItemGroup>
   <ItemGroup>
     <None Include="kxuser.def" />
