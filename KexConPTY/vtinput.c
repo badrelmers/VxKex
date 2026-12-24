@@ -54,6 +54,17 @@
 //                                       buffer is momentarily full; and
 //                                       the diagnostic counters for
 //                                       KEXCONPTY_DIAG were added.
+//     badrelmers              27-Dec-2026  0027: the explicit Ctrl-C
+//                                       event is now raised only when the
+//                                       console is in raw input mode (a
+//                                       cooked-mode console gets the signal
+//                                       from the queued record; the double
+//                                       signal aborted the client's read
+//                                       mid-line and left the prompt
+//                                       swallowing keystrokes), and the
+//                                       OSC ESC-\ terminator no longer
+//                                       leaks its '\' into the input line
+//                                       as a typed character.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -69,6 +80,7 @@
 #define VT_STATE_SS3 3
 #define VT_STATE_OSC 4
 #define VT_STATE_X10MOUSE 5
+#define VT_STATE_OSC_ST 6   // 0027: the byte after the ESC of an OSC terminator
 
 #define VT_MAX_PARAMETERS 16
 
@@ -311,6 +323,21 @@ STATIC VOID VtEmitChar(
 // cosmetic; a missing Ctrl-C entirely, which is what log29-era sessions
 // had, is not.
 //
+// 0027: the explicit event is now guarded by the console's input mode.
+// GenerateConsoleCtrlEvent delivers a CTRL_C_EVENT to every attached
+// client IMMEDIATELY - including one sitting in a cooked ReadFile on the
+// input buffer, whose read is then aborted before the key record the same
+// byte injected ever reaches it. PowerShell's prompt (cooked input) took
+// BOTH signals: the record arrived after the event had already cancelled
+// the read, and the second ^C landed on a half-reset line state - the
+// prompt then swallowed subsequent keystrokes, which read as "Ctrl-C
+// breaks the console: I type and nothing shows". The event is now raised
+// only when no client can see the record path (raw / processed-input-off
+// mode, i.e. the mode a PSReadLine-style client sets, where the console
+// does not turn the queued record into a signal by itself); when the
+// console IS in processed cooked mode, the queued record alone is the
+// faithful conhost behavior and no redundant event is sent.
+//
 
 STATIC VOID VtEmitControlChar(
 	IN	BYTE	Character)
@@ -364,7 +391,21 @@ STATIC VOID VtEmitControlChar(
 		0);
 
 	if (Character == 0x03) {
-		GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0);
+		DWORD Mode;
+
+		if (!GetConsoleMode(ConPtyAgentState.ConIn, &Mode)) {
+			Mode = 0;
+		}
+
+		if (!(Mode & ENABLE_PROCESSED_INPUT)) {
+			//
+			// Raw-input console: the console will not turn the queued
+			// ^C record into a signal by itself, so raise the event the
+			// way conhost would for a terminal ^C.
+			//
+
+			GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0);
+		}
 	}
 }
 
@@ -928,18 +969,37 @@ STATIC VOID VtProcessByte(
 			VtParser.State = VT_STATE_GROUND;
 		} else if (Character == 0x1B) {
 			//
-			// ST (ESC \) terminates the OSC.
+			// ST (ESC \) terminates the OSC. The byte which follows the
+			// ESC is the terminator's own '\' (0x5C), not a new character:
+			// consume it (0027). The 0026 code jumped straight to ground,
+			// so the '\' fell through to the GROUND state and was injected
+			// into the console as a typed backslash - every OSC the
+			// terminal sent which ended with the ESC \ form (focus events,
+			// title reports) leaked a stray '\' character into the shell
+			// input line.
 			//
 
-			VtParser.State = VT_STATE_ESC;
-
-			//
-			// A bare ESC \ ends the string; go straight to ground.
-			//
-
-			VtParser.State = VT_STATE_GROUND;
+			VtParser.State = VT_STATE_OSC_ST;
 		}
 
+		return;
+
+	case VT_STATE_OSC_ST:
+		//
+		// The byte after the ESC which terminated an OSC. '\' completes
+		// the ST; anything else means the ESC was a new escape sequence
+		// the OSC ended before - reprocess it from the ESC state so
+		// nothing is lost.
+		//
+
+		VtParser.State = VT_STATE_GROUND;
+
+		if (Character == L'\\') {
+			return;
+		}
+
+		VtProcessByte(0x1B);
+		VtProcessByte(Character);
 		return;
 
 	case VT_STATE_X10MOUSE:

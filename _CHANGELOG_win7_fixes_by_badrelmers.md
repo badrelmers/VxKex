@@ -1597,3 +1597,115 @@ Version bumped to **1.2.3.2391** (vautogen.ini and vautogen.h).
 and the readme, delivered with this patch).
 
 by badrelmers
+
+<!-- 0027 starts here -->
+
+## Patch 0027 - rscode's DirectWriteTextSystem panic, and the terminal regression round
+
+The log30/31 round carried two reports: rscode still panicking with
+`Error creating DirectWriteTextSystem` (`No such interface supported`,
+0x80004002), and the Zed terminal regressing to "starts small, then
+everything I type is invisible".
+
+### rscode: the DirectWriteTextSystem E_NOINTERFACE panic
+
+The rscode log31 shows the 0026 stubs all working
+(`SymFromInlineContextW` served, the fibers apiset loading through the
+retry, build 1.2.3.2391) - and `dwrite.dll` mapped from
+`D:\Windows\system32\dwrite.dll`, the **Windows 7** one. There is no
+`App-Specific Hack applied for Zed` entry anywhere in the log: the
+Windows 10 DWrite selection added for Zed in 0009 matches exactly
+`zed.exe`, and `rscode.exe` is a different base name.
+
+rscode (RSCode-1.151.0.5) is VS Code's workbench rebuilt in Rust on
+**gpui** - the same UI framework Zed uses; its own panic backtrace names
+`crates\gpui_platform\src\gpui_platform.rs`. Its DWrite use is therefore
+identical to Zed's: `DWriteCreateFactory` is asked for
+`IDWriteFactory5` (font sets, in-memory font loading); the Windows 7
+dwrite answers `E_NOINTERFACE`, and gpui aborts during platform
+initialization with exactly the reported panic. The same is true of
+Zed's helper binaries (`zed_editor.exe`, `zed_cli.exe`,
+`zed_builder.exe`), which run in the same VxKex context.
+
+The Zed ASH (`KexDll\ashinit.c`) now matches the whole gpui family
+through `AshIsGpuiProcess()` - zed.exe, rscode.exe and the Zed helpers -
+instead of the one product name, and the log entry names the process it
+fired for. After this, the rscode log must show
+`App-Specific Hack applied for rscode.exe (gpui process, Windows 10
+DWrite)` and `dwrw10.dll` being mapped instead of `dwrite.dll`.
+
+### The terminal: starts small, then everything typed is invisible
+
+The 0026 round introduced the resize verification and the Ctrl-C event -
+and this round's report is a regression of exactly those two changes.
+Three defects are fixed:
+
+1. **A resize racing the 10 ms output poll killed the agent.** The 0026
+   resize dance changed the visible window rectangle through several
+   intermediate values (down to 1x1) with no serialization against the
+   renderer; a `ReadConsoleOutputW` landing in the middle of the dance
+   failed against the mid-flight window rectangle, and the renderer's
+   error path was `ExitProcess(0)`. The agent owns the console: its
+   death detaches the shell, breaks the input pipe, and everything
+   typed afterwards is invisible - the reported "terminal occupies all
+   space but I write and see nothing; input and output is not visible".
+   The renderer now skips the cycle on a transient read failure (only a
+   sustained failure against an unchanged geometry means the console is
+   gone), and the whole resize dance runs under a
+   `ResizeInProgress` flag which the output thread honors: it never
+   polls the console while a resize is mid-flight.
+
+2. **The grow order clipped the visible window to a sliver.** The 0026
+   dance's fallback shrank the window to 1x1 before growing the buffer;
+   when the final window-grow was refused (a windowless Windows 7
+   console clamps its window to the largest window the fake display
+   supports), the console kept the 1x1 window while the buffer got the
+   requested size - the renderer then mirrored a one-row-tall sliver of
+   the shell session into a terminal which believed it had the full
+   size: the pane "occupied all space" but everything the shell wrote
+   outside the sliver was never rendered. The resize now sizes the
+   **buffer first when growing** (a grow never clips the window and
+   never fails), shrinks window-first as before, and finishes with a
+   restoration step which sizes the visible window to
+   min(requested, GetLargestConsoleWindowSize) - the dance can never
+   end with the window smaller than the console can actually display.
+   The "terminal starts with a small size, then occupies all space once
+   I press a key" symptom is the same defect seen at session start: the
+   initial resize fell into the clipped-window state, and the next
+   resize (from the first output or keystroke) recovered it.
+
+3. **The ^C double-signal broke the cooked prompt.** The 0026 Ctrl-C
+   round raised `GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0)` for every
+   0x03 byte *in addition to* the key record. The event is delivered to
+   every attached client **immediately** - including one sitting in a
+   cooked read, whose read is aborted before the queued key record ever
+   reaches it; PowerShell's prompt then took the second ^C on a
+   half-reset line state and swallowed subsequent keystrokes. The
+   explicit event is now raised only when the console is in raw input
+   mode (`ENABLE_PROCESSED_INPUT` off - the mode a PSReadLine-style line
+   editor sets, where the console does not derive a signal from the
+   record by itself); a cooked console gets the record alone, which is
+   the faithful conhost behavior.
+
+4. A small parser repair from the same code: an OSC string terminated
+   with the `ESC \` (ST) form leaked the backslash into the input line
+   as a typed character - every focus event or title report which ends
+   with the ESC \ form injected a stray `\` into the shell prompt. The
+   terminator's second byte is now consumed.
+
+Already correct and unchanged: the scroll detection (0025), the
+cursor-row forced repaint (0026 - now also keyed off console cursor
+*movements*, which covers the first echo of a fresh session before any
+grid history exists), Esc-key handling, paste retry, UTF-8, colors,
+titles, and the `KEXCONPTY_DIAG` diagnostic log (which now also works
+across resizes, since the poll no longer dies mid-dance).
+
+Version bumped to **1.2.3.2392** (vautogen.ini and vautogen.h).
+
+7 files changed: `KexDll\ashinit.c`, `KexConPTY\agent.c`,
+`KexConPTY\conptyag.h`, `KexConPTY\vtinput.c`, `KexConPTY\vtoutput.c`,
+`00-Common Headers\vautogen.h`,
+`01-Development Utilities\vautogen\vautogen.ini` (plus this changelog
+and the readme, delivered with this patch).
+
+by badrelmers

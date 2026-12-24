@@ -25,6 +25,9 @@
 //     badrelmers              24-Dec-2026  0024: declare ConPtyTerminateClients.
 //     badrelmers              26-Dec-2026  0026: declare ConPtyConsoleGeometryMatches
 //                                       and the input-side diagnostic counters.
+//     badrelmers              27-Dec-2026  0027: the ResizeInProgress flag
+//                                       (the output thread skips its polling
+//                                       cycle while a resize dance runs).
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -68,6 +71,10 @@ typedef struct _CONPTY_AGENT_STATE {
 	HANDLE OutputPipe;             // stdout - VT output to the terminal
 	HANDLE InputPipe;              // stdin  - VT input from the terminal
 	BOOLEAN InheritCursorPending;   // waiting for CPR reply (DSR 6n)
+	BOOLEAN ResizeInProgress;       // 0027: a resize dance is mid-flight;
+	                                // the output thread skips its poll while
+	                                // this is set, so it never reads a
+	                                // half-resized console
 } CONPTY_AGENT_STATE;
 
 extern CONPTY_AGENT_STATE ConPtyAgentState;

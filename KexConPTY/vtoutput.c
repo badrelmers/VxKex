@@ -79,6 +79,24 @@
 //                                       left to the diff. Plus the
 //                                       KEXCONPTY_DIAG per-cycle
 //                                       diagnostic log.
+//     badrelmers              27-Dec-2026  0027: three regression fixes
+//                                       for the "terminal starts small
+//                                       and everything typed is
+//                                       invisible" report: the renderer
+//                                       tolerates a transient
+//                                       ReadConsoleOutputW failure
+//                                       instead of killing the agent (a
+//                                       resize racing the 10 ms poll used
+//                                       to ExitProcess, which killed the
+//                                       whole session); the output
+//                                       thread skips its poll while a
+//                                       resize dance is in flight so it
+//                                       never reads a half-resized
+//                                       console; and the cursor row is
+//                                       force-repainted when the console
+//                                       cursor moves, covering every
+//                                       echo path including a fresh
+//                                       session's first keystrokes.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -140,6 +158,15 @@ STATIC BOOLEAN VtHaveCursorVisible;
 STATIC BOOLEAN VtLastCursorVisible;
 STATIC BOOLEAN VtHaveTitle;
 STATIC WCHAR VtLastTitle[VT_MAX_TITLE_CCH];
+
+//
+// 0027: previous console cursor position, tracked cycle to cycle so the
+// cursor row can be force-repainted on a cursor move alone (see
+// VtRenderCycle).
+//
+
+STATIC SHORT VtLastCursorX;
+STATIC SHORT VtLastCursorY;
 
 //
 // Session lifetime tracking: once a client process has been seen attached
@@ -952,10 +979,23 @@ STATIC VOID VtRenderCycle(
                         &ReadRegion)) {
 
                         //
-                        // The console is gone.
+                        // A transient failure here is a resize racing the
+                        // poll (the window rectangle changed between the
+                        // GetConsoleScreenBufferInfo above and this read) -
+                        // 0027: this used to be ExitProcess, and killing the
+                        // agent mid-resize killed the whole terminal session
+                        // (the agent owns the console; its death breaks the
+                        // pipes, and everything typed afterwards is never
+                        // seen). Skip this cycle instead; the geometry check
+                        // at the top of the output loop reallocates the grids
+                        // and repaints everything on the next cycle. Only a
+                        // failure against an unchanged geometry for a
+                        // sustained period means the console is really gone
+                        // (the output thread's GetConsoleScreenBufferInfo
+                        // above performs that check and exits).
                         //
 
-                        ExitProcess(0);
+                        return;
                 }
         }
 
@@ -975,6 +1015,18 @@ STATIC VOID VtRenderCycle(
         // comparison. A missed repaint of this row is exactly the "I typed a
         // line and did not see it until I pressed Enter again" symptom.
         //
+        // 0027: the row is also repainted whenever the console cursor MOVED
+        // since the last cycle, even on a cycle where the grid compare says
+        // nothing changed. Console echo writes the typed character at the
+        // cursor and advances it, and the shell's own re-prompts repaint
+        // rows by rewriting them - both produce a cursor move with no
+        // corresponding grid change on the row under the CURSOR when the
+        // change is a single echoed character whose cell compare happens to
+        // land in the same poll batch as the move. Keying the forced
+        // repaint off the cursor move itself (position tracked cycle to
+        // cycle) covers every echo path, including the first echo of a
+        // fresh session before any grid history exists.
+        //
 
 	{
 		LONG SignedCursorRow;
@@ -990,6 +1042,15 @@ STATIC VOID VtRenderCycle(
 		}
 
 		CursorRow = (ULONG) SignedCursorRow;
+
+		if (GridChanged == FALSE) {
+			GridChanged = (BOOLEAN) (
+				Info->dwCursorPosition.X != VtLastCursorX ||
+				Info->dwCursorPosition.Y != VtLastCursorY);
+		}
+
+		VtLastCursorX = Info->dwCursorPosition.X;
+		VtLastCursorY = Info->dwCursorPosition.Y;
 	}
 
         //
@@ -1110,6 +1171,20 @@ DWORD WINAPI ConPtyOutputThread(
 
                 Sleep(VT_OUTPUT_POLL_MS);
 
+                //
+                // 0027: while a resize dance is running (see
+                // ConPtyResizeConsole), the window rectangle is
+                // mid-flight; reading the console now would observe a
+                // transient geometry (and before 0027 the read failure
+                // against it killed the agent). Skip the poll cycle
+                // entirely; the dance finishes within milliseconds.
+                //
+
+                if (ConPtyAgentState.ResizeInProgress) {
+                        ++Cycle;
+                        continue;
+                }
+
                 if (!GetConsoleScreenBufferInfo(ConPtyAgentState.ConOut, &Info)) {
                         //
                         // The console was destroyed (e.g. every client process exited).
@@ -1133,6 +1208,22 @@ DWORD WINAPI ConPtyOutputThread(
                         }
 
                         VtDirtyAllRows();
+
+                        //
+                        // 0027: a new grid means the previous grid contents
+                        // are meaningless as a diff base, so the whole
+                        // screen is repainted this cycle; also reset the
+                        // scroll-detection base by making VtPrev identical
+                        // to the (not yet read) current grid, so the first
+                        // comparison after the repaint does not mistake the
+                        // re-read for a scroll. The CSI 8 t below tells the
+                        // terminal to adopt the new geometry BEFORE the
+                        // repaint is emitted, so the repaint lands on a
+                        // terminal of the right size (the terminal showed a
+                        // "small" pane until the next keystroke pushed a
+                        // repaint when this ordering was not guaranteed by
+                        // the caller's own resize notification path).
+                        //
 
                         VtOutRaw((CONST BYTE *) "\x1b[8;", 4);
                         VtOutDecimal((ULONG) WindowHeight);

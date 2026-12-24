@@ -34,6 +34,12 @@
 //     badrelmers              21-Dec-2026  Add Zed ASH: select the Windows 10
 //                                       DWrite for zed.exe (gpui requires
 //                                       IDWriteFactory5).
+//     badrelmers              27-Dec-2026  0027: the Zed DWrite hack now
+//                                       covers the whole gpui family -
+//                                       rscode.exe (VS Code's workbench
+//                                       rebuilt in Rust on gpui) died with
+//                                       the same E_NOINTERFACE panic
+//                                       because only "zed.exe" was matched.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -89,6 +95,39 @@ STATIC BOOLEAN AshIsZigImage(
 	IN	PVOID	ModuleBase)
 {
 	return AshDoesImageContainSection(ModuleBase, ".buildid");
+}
+
+//
+// 0027: Zed-family (gpui) process detection. The Zed editor, rscode
+// (VS Code's workbench rebuilt in Rust on the same gpui framework), and
+// Zed's helper binaries all build on gpui's Windows platform, whose
+// DirectWriteTextSystem requires IDWriteFactory5 from DWriteCreateFactory
+// (see the APPSPECIFICHACK below). Matching the one product name "zed.exe"
+// left rscode.exe dying on the Windows 7 dwrite with
+// E_NOINTERFACE (0x80004002); the whole family gets the Windows 10
+// DWrite now.
+//
+
+STATIC BOOLEAN AshIsGpuiProcess(
+	VOID)
+{
+	STATIC CONST PCWSTR GpuiProcessNames[] = {
+		L"zed.exe",
+		L"zed_editor.exe",
+		L"zed_cli.exe",
+		L"zed_builder.exe",
+		L"rscode.exe",
+	};
+
+	ULONG Index;
+
+	for (Index = 0; Index < ARRAYSIZE(GpuiProcessNames); ++Index) {
+		if (AshExeBaseNameIs(GpuiProcessNames[Index])) {
+			return TRUE;
+		}
+	}
+
+	return FALSE;
 }
 
 //
@@ -185,7 +224,7 @@ VOID AshInitialize(
 		// Do not use Win10 DWrite; I have heard reports it causes "weird" text.
 		Status = AshSelectDWriteImplementation(DWriteNoImplementation);
 		ASSERT (NT_SUCCESS(Status));
-	} else if (AshExeBaseNameIs(L"zed.exe")) {
+	} else if (AshIsGpuiProcess()) {
 		//
 		// APPSPECIFICHACK: Zed's gpui Windows platform requires
 		// IDWriteFactory5 (font sets, in-memory font loading) from
@@ -197,8 +236,24 @@ VOID AshInitialize(
 		// complete factory surface, the same one VxKex already selects
 		// for Qt6 and Chromium processes.
 		//
+		// 0027: the hack used to match only "zed.exe". rscode
+		// (RSCode-1.151.0.5, VS Code's workbench rebuilt in Rust on the
+		// same gpui framework - see its backtrace naming
+		// crates\gpui_platform\src\gpui_platform.rs) dies the same death:
+		// its log shows dwrw10.dll never mapped, no "App-Specific Hack
+		// applied" entry, and the panic "failed to initialize Windows
+		// platform: Error creating DirectWriteTextSystem. Caused by: No
+		// such interface supported (0x80004002)". Every gpui-family
+		// process needs the same Windows 10 DWrite, so the match now
+		// covers the family (zed.exe, rscode.exe, and Zed's helper
+		// binaries zed_editor.exe / zed_cli.exe / zed_builder.exe) rather
+		// than the one product name.
+		//
 
-		KexLogInformationEvent(L"App-Specific Hack applied for Zed (Windows 10 DWrite)");
+		KexLogInformationEvent(
+			L"App-Specific Hack applied for %s (gpui process, Windows 10 DWrite)",
+			KexData->ImageBaseName.Buffer);
+
 		Status = AshSelectDWriteImplementation(DWriteWindows10Implementation);
 		ASSERT (NT_SUCCESS(Status));
 	} else if (KexRtlCurrentProcessBitness() == 64 &&

@@ -226,13 +226,13 @@ instrumentation which the remaining failures need.
 
 ## Verifying the deployed build is current
 
-The build number is **1.2.3.2390** as of patch 0025 (2389 before that,
+The build number is **1.2.3.2392** as of patch 0027 (2391 for 0026, 2390 for 0025,
 the number having been bumped out-of-tree on the build machine; 2387 for
 0013, 2386 for 0012, 2385 for 0011; 2384 before that). After
 redeploying:
 
 1. VxlView's first line for every application must read
-   `The VxKex version is 1.2.3.2390 (Debug)`. A log still showing an
+   `The VxKex version is 1.2.3.2392 (Debug)`. A log still showing an
    older number is running stale DLLs.
 2. **Every** application log must contain the line
    `KxDx build marker: VxKex 1.2.3.2389 + win7-fixes patch 0015 ...`
@@ -241,7 +241,7 @@ redeploying:
    rest of the deployment is: a log which shows the new number in the KexDll
    banner but no "KxDx build marker" line is mixing an old kxdx.dll
    into a new install (exactly the failure mode of the log15 round).
-3. A WER APPCRASH fault module must report version `1.2.3.2390`.
+3. A WER APPCRASH fault module must report version `1.2.3.2392`.
 4. Check the **file version of every DLL you care about** in
    `D:\Program Files\VxKex\Kex64` (kxdx.dll, kxuser.dll, ...), not
    just one of them: an in-use DLL can silently stay behind during an
@@ -717,3 +717,40 @@ Then:
    geometry, the grid the renderer used, the emitted VT bytes, and the
    input counters per cycle - that file alone settles any remaining
    "the terminal shows something other than the console" report.
+
+## Testing after patch 0027 (rscode's DirectWriteTextSystem, the terminal regression round)
+
+Build and redeploy, per component:
+
+- **KexDll** (ashinit.c): `KexDLL.dll` in Kex64.
+- **KexConPTY** (agent.c, conptyag.h, vtinput.c, vtoutput.c):
+  `KexConPTY.exe`.
+
+Then:
+
+1. **rscode**: run it. The VxKex log must show
+   `App-Specific Hack applied for rscode.exe (gpui process, Windows 10
+   DWrite)` and `dwrw10.dll` being mapped (NOT
+   `D:\Windows\system32\dwrite.dll`), and rscode must get past the
+   `Error creating DirectWriteTextSystem` panic. The stub markers from
+   0026 (`SymFromInlineContextW` etc.) keep appearing as before. If
+   rscode now fails further along, send the new VxKex log and the exact
+   panic text - the log's `dwrw10.dll` line is the proof this fix is in
+   place.
+2. **Terminal, session start**: open a terminal in Zed. The pane must
+   come up at the right size immediately (not small until the first
+   keystroke) and the shell banner and prompt must be visible. Type:
+   every keystroke must echo as it happens.
+3. **Terminal, resize**: drag the pane border around, make it very
+   small and very large, and confirm the shell (echo of `mode con` or
+   any output) stays visible and aligned at every size; no state where
+   output or typed text is invisible until the next resize.
+4. **Ctrl-C**: press Ctrl-C at the PowerShell prompt: the line must be
+   discarded and a fresh prompt must appear which still accepts input
+   (this was broken: after the double signal the prompt swallowed
+   keystrokes). Run `ping -t 127.0.0.1` and press Ctrl-C: the ping must
+   stop.
+5. **The `\` leak**: click into another pane and back (focus events);
+   no stray `\` character may appear in the shell's input line.
+6. **If anything still misbehaves**: `KEXCONPTY_DIAG=1` as before and
+   send `%TEMP%\KexConPTY-diag-<pid>.log` - it now survives resizes too.

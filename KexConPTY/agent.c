@@ -65,6 +65,31 @@
 //                                       renderer then repainted was at a
 //                                       different row than the terminal
 //                                       expected.
+//     badrelmers              27-Dec-2026  0027: the resize runs while the
+//                                       console is being resized, and the
+//                                       three-step order still left the
+//                                       visible window shrunken when the
+//                                       final grow failed on the windowless
+//                                       console - so the renderer mirrored
+//                                       a one-row-tall sliver of the shell
+//                                       session and everything the shell
+//                                       wrote outside it was invisible. The
+//                                       resize now (1) performs the whole
+//                                       dance under the resize lock with a
+//                                       resize-in-progress flag the output
+//                                       thread honors, so the renderer
+//                                       never reads a half-resized console
+//                                       (a ReadConsoleOutputW failure there
+//                                       used to ExitProcess the agent, which
+//                                       killed the terminal session
+//                                       outright); (2) sizes the buffer
+//                                       FIRST when growing (which always
+//                                       succeeds and never clips the
+//                                       visible window), and (3) restores
+//                                       the visible window from whatever
+//                                       geometry is actually current, never
+//                                       leaving it smaller than the buffer
+//                                       allows.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -240,16 +265,39 @@ BOOLEAN ConPtyConsoleGeometryMatches(
 // SetConsoleScreenBufferSize / SetConsoleWindowInfo dance, which must cope
 // with the constraint that the window must always fit inside the buffer).
 //
-// The first two ordering attempts are kept from 0020 because they are enough
-// in the common cases. When they fail, or when they "succeed" without
-// actually producing the requested geometry (SetConsoleWindowInfo with a
-// rect larger than the current buffer fails, and a SetConsoleScreenBufferSize
-// which would make the buffer smaller than the window fails too, so a grow
-// out of a fresh default console can leave both calls failing while the
-// console keeps its 80x25-ish default), the robust order is used: shrink the
-// window to 1x1 (which fits in every buffer), set the buffer to the requested
-// size, then grow the window back. The result is verified, and the renderer
-// adapts to the actual geometry in any case.
+// 0027, three changes to the 0026 order:
+//
+// 1. The whole dance runs under ConPtyAgentState.ResizeInProgress, and the
+//    output thread skips its polling cycle while a resize is in progress.
+//    The 0026 dance changed the visible window rectangle through several
+//    intermediate values (including 1x1) without telling the renderer, so a
+//    poll landing in the middle of the dance read a half-resized console:
+//    ReadConsoleOutputW failed against the mid-flight window rectangle and
+//    the renderer's error path was ExitProcess - which killed the entire
+//    terminal session (the agent owns the console; its death detaches the
+//    shell, breaks the input pipe, and nothing the user types is ever seen
+//    again). The renderer now also tolerates a transient read failure
+//    instead of dying (see vtoutput.c).
+//
+// 2. When growing, the buffer is set FIRST. A SetConsoleScreenBufferSize
+//    which grows the buffer always succeeds and never clips the visible
+//    window, so the grow path can never end up with a truncated window -
+//    the 0026 shrink-first dance could leave the window at 1x1 when the
+//    final grow was refused (a windowless Win7 console clamps its window
+//    to the largest window the (fake) display supports, and the clamp
+//    loses to the requested width), and the renderer then mirrored a
+//    one-row sliver of the session: the terminal "occupied all space" with
+//    history but everything the shell wrote outside the sliver was
+//    invisible.
+//
+// 3. The last step always restores the visible window from the geometry
+//    which is actually current (buffer size permitting), so the dance can
+//    never end with the window smaller than the buffer allows: after a
+//    shrink, the window is sized to min(requested, buffer); after a grow,
+//    it is exactly the requested size.
+//
+// The result is verified; the renderer adapts to the actual geometry in
+// any case.
 //
 
 BOOLEAN ConPtyResizeConsole(
@@ -257,9 +305,12 @@ BOOLEAN ConPtyResizeConsole(
 	IN	SHORT	Width,
 	IN	SHORT	Height)
 {
+	CONSOLE_SCREEN_BUFFER_INFO Info;
 	SMALL_RECT WindowRectangle;
 	COORD BufferSize;
+	BOOL Growing;
 	BOOL Success;
+	BOOLEAN ResizeOwned;
 
 	if (Width < 1 || Height < 1) {
 		return FALSE;
@@ -274,32 +325,57 @@ BOOLEAN ConPtyResizeConsole(
 	WindowRectangle.Bottom = (SHORT) (Height - 1);
 
 	//
-	// If the console is shrinking, set the window first; otherwise set the
-	// buffer first. If that fails, try the other order.
+	// Grow or shrink relative to the current buffer, not the requested
+	// one. SetConsoleScreenBufferSize which grows never clips the window;
+	// SetConsoleWindowInfo which shrinks never fails; every other case
+	// falls through to the verified three-step order below.
 	//
 
-	Success = SetConsoleWindowInfo(ConsoleHandle, TRUE, &WindowRectangle);
-
-	if (Success) {
-		Success = SetConsoleScreenBufferSize(ConsoleHandle, BufferSize);
+	if (!GetConsoleScreenBufferInfo(ConsoleHandle, &Info)) {
+		return FALSE;
 	}
 
-	if (!Success) {
+	Growing = (Info.dwSize.X < Width || Info.dwSize.Y < Height);
+
+	ResizeOwned = FALSE;
+
+	if (!ConPtyAgentState.ResizeInProgress) {
+		ConPtyAgentState.ResizeInProgress = TRUE;
+		ResizeOwned = TRUE;
+	}
+
+	if (Growing) {
+		//
+		// Buffer first (never clips the window), then window.
+		//
+
 		Success = SetConsoleScreenBufferSize(ConsoleHandle, BufferSize);
 
 		if (Success) {
 			Success = SetConsoleWindowInfo(ConsoleHandle, TRUE, &WindowRectangle);
 		}
+	} else {
+		//
+		// Shrink: window first (never fails against the bigger buffer),
+		// then buffer.
+		//
+
+		Success = SetConsoleWindowInfo(ConsoleHandle, TRUE, &WindowRectangle);
+
+		if (Success) {
+			Success = SetConsoleScreenBufferSize(ConsoleHandle, BufferSize);
+		}
 	}
 
-	if (!Success || !ConPtyConsoleGeometryMatches(ConsoleHandle, Width, Height)) {
-                //
-                // The robust order: shrink the window to 1x1 (which fits inside
-                // any buffer), set the buffer to the requested size, then grow
-                // the window back. This order is never rejected by the
-                // window-must-fit-in-buffer constraint.
-                //
+	//
+	// The verified three-step order for whatever the plain orders could
+	// not reach (a mixed grow/shrink against a default console, or a
+	// refused call): shrink the window to 1x1, set the buffer, grow the
+	// window back. Per step 3 of the comment above, the window is then
+	// restored from the geometry the console actually accepted.
+	//
 
+	if (!Success || !ConPtyConsoleGeometryMatches(ConsoleHandle, Width, Height)) {
 		SMALL_RECT OneByOne;
 
 		OneByOne.Left = 0;
@@ -316,17 +392,64 @@ BOOLEAN ConPtyResizeConsole(
 		}
 	}
 
-	if (!Success) {
-		//
-		// Some widths are impossible on legacy consoles (e.g. exactly 1).
-		// Try to at least make the window match.
-		//
+	//
+	// Final restoration: whatever happened above, the visible window must
+	// be as large as the console can actually give. GetLargestConsoleWindowSize
+	// reports the maximum for the current buffer (the windowless console
+	// supports at least the full buffer size); clamping the requested
+	// rectangle against it and applying the clamped rectangle (when it
+	// differs from the current window) guarantees the session is never left
+	// mirroring a sliver.
+	//
 
-		SetConsoleWindowInfo(ConsoleHandle, TRUE, &WindowRectangle);
+	if (GetConsoleScreenBufferInfo(ConsoleHandle, &Info)) {
+		SMALL_RECT CurrentWindow;
+		SMALL_RECT WantedWindow;
+		COORD Largest;
+
+		CurrentWindow = Info.srWindow;
+
+		Largest = GetLargestConsoleWindowSize(ConsoleHandle);
+
+		WantedWindow.Left = 0;
+		WantedWindow.Top = 0;
+		WantedWindow.Right = (SHORT) (Width - 1);
+		WantedWindow.Bottom = (SHORT) (Height - 1);
+
+		if (Largest.X > 0 && Largest.Y > 0 &&
+			(Largest.X < Width || Largest.Y < Height)) {
+
+			//
+			// The console cannot display the full requested size (a
+			// windowless console with a display-clamped largest window).
+			// Show as much of the buffer as it can.
+			//
+
+			if (Largest.X - 1 < WantedWindow.Right) {
+				WantedWindow.Right = (SHORT) (Largest.X - 1);
+			}
+
+			if (Largest.Y - 1 < WantedWindow.Bottom) {
+				WantedWindow.Bottom = (SHORT) (Largest.Y - 1);
+			}
+		}
+
+		if ((SHORT) (CurrentWindow.Right - CurrentWindow.Left + 1) !=
+			(SHORT) (WantedWindow.Right - WantedWindow.Left + 1) ||
+			(SHORT) (CurrentWindow.Bottom - CurrentWindow.Top + 1) !=
+			(SHORT) (WantedWindow.Bottom - WantedWindow.Top + 1)) {
+
+			SetConsoleWindowInfo(ConsoleHandle, TRUE, &WantedWindow);
+		}
 	}
 
-	return (BOOLEAN) (Success &&
-		ConPtyConsoleGeometryMatches(ConsoleHandle, Width, Height));
+	if (ResizeOwned) {
+		ConPtyAgentState.ResizeInProgress = FALSE;
+	}
+
+	Success = ConPtyConsoleGeometryMatches(ConsoleHandle, Width, Height);
+
+	return (BOOLEAN) Success;
 }
 
 //
@@ -643,6 +766,7 @@ VOID WINAPI EntryPoint(
 	ConPtyAgentState.InputPipe = GetStdHandle(STD_INPUT_HANDLE);
 	ConPtyAgentState.OutputPipe = GetStdHandle(STD_OUTPUT_HANDLE);
 	ConPtyAgentState.InheritCursorPending = FALSE;
+	ConPtyAgentState.ResizeInProgress = FALSE;
 
 	if (ConPtyAgentState.ConOut == INVALID_HANDLE_VALUE ||
 		ConPtyAgentState.ConIn == INVALID_HANDLE_VALUE ||
