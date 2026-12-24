@@ -22,6 +22,7 @@
 // Revision History:
 //
 //     vxiiduu              12-Dec-2026  Initial creation.
+//     badrelmers              24-Dec-2026  0024: declare ConPtyTerminateClients.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -81,6 +82,9 @@ BOOLEAN ConPtyResizeConsole(
 BOOLEAN ConPtyWriteOutput(
 	IN	CONST BYTE *	Buffer,
 	IN	ULONG		BufferCb);
+
+VOID ConPtyTerminateClients(
+	VOID);
 
 //
 // vtinput.c

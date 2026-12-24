@@ -19,7 +19,11 @@
 //         output, and writes it to stdout (the terminal's hOutput pipe)
 //         (vtoutput.c);
 //       - reads control messages (resize, close) from the inherited control
-//         pipe.
+//         pipe;
+//       - terminates the client processes attached to this console when
+//         the terminal goes away (the terminal application exited, or
+//         ClosePseudoConsole was called), like the real ConPTY's conhost
+//         does when the terminal end of the pipes breaks (0024).
 //
 //     Command line:
 //
@@ -43,6 +47,11 @@
 // Revision History:
 //
 //     vxiiduu              12-Dec-2026  Initial creation.
+//     badrelmers              24-Dec-2026  0024: terminate the console's
+//                                       client processes on every
+//                                       session-end path, so the shell
+//                                       does not outlive the terminal
+//                                       that spawned it.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -261,10 +270,85 @@ BOOLEAN ConPtyWriteOutput(
 		&BytesWritten,
 		NULL)) {
 
+		//
+		// The terminal is gone: shut the session down. This can be
+		// reached from any agent thread; whichever one notices first
+		// performs the client termination.
+		//
+
+		ConPtyTerminateClients();
 		ExitProcess(0);
 	}
 
 	return TRUE;
+}
+
+//
+// Terminate every other process attached to this console. The agent runs
+// this when the terminal end of the session has gone away (the terminal
+// application exited, or ClosePseudoConsole was called): the real
+// ConPTY's conhost terminates the attached client processes when the
+// terminal end of the pipes breaks, and a console closed by its host
+// takes its clients with it. Without this, the client shell (e.g.
+// powershell.exe) keeps running forever on a windowless console whose
+// pipes are dead - it was left behind whenever the terminal application
+// exited without killing its children (0024).
+//
+// A console control event is sent first, so that well behaved clients
+// can clean up and exit on their own; whatever is still attached
+// afterwards is terminated, which is what csrss does to the clients of a
+// console window the user has closed.
+//
+
+VOID ConPtyTerminateClients(
+	VOID)
+{
+	ULONG ProcessIdList[64];
+	ULONG ProcessCount;
+	ULONG SelfProcessId;
+	ULONG Index;
+
+	//
+	// The polite part of the shutdown. PowerShell's ConsoleHost treats
+	// Ctrl-C at the prompt as a line reset, so this rarely finishes the
+	// job by itself.
+	//
+
+	GenerateConsoleCtrlEvent(0, 0);
+	Sleep(300);
+
+	SelfProcessId = GetCurrentProcessId();
+
+	ProcessCount = GetConsoleProcessList(
+			ProcessIdList,
+			ARRAYSIZE(ProcessIdList));
+
+	if (ProcessCount == 0 || ProcessCount > ARRAYSIZE(ProcessIdList)) {
+		//
+		// The console is gone, or more processes are attached than the
+		// list can hold. Nothing more can be done here.
+		//
+
+		return;
+	}
+
+	for (Index = 0; Index < ProcessCount; ++Index) {
+		HANDLE Process;
+
+		if (ProcessIdList[Index] == SelfProcessId) {
+			continue;
+		}
+
+		Process = OpenProcess(
+				PROCESS_TERMINATE,
+				FALSE,
+				ProcessIdList[Index]);
+
+		if (Process != NULL) {
+			TerminateProcess(Process, 0);
+			CloseHandle(Process);
+		}
+	}
 }
 
 //
@@ -352,13 +436,14 @@ DWORD WINAPI ConPtyControlThread(
 		case KEXCONPTY_SIGNAL_CLOSE:
 			//
 			// ClosePseudoConsole was called. Mimic the user closing the
-			// console window: send a Ctrl-C to the other processes on this
-			// console (best effort), then terminate the agent, which
-			// closes the VT streams as the real ConPTY would.
+			// console window: a Ctrl-C event goes out first (best
+			// effort), then the remaining client processes are
+			// terminated - the real ConPTY's conhost does the same when
+			// the terminal end goes away - and finally the agent exits,
+			// closing the VT streams as the real ConPTY would.
 			//
 
-			GenerateConsoleCtrlEvent(0, 0);
-			Sleep(200);
+			ConPtyTerminateClients();
 			ExitProcess(0);
 			break;
 
@@ -369,9 +454,13 @@ DWORD WINAPI ConPtyControlThread(
 
 	//
 	// The control pipe closed, which means the terminal closed the pseudo
-	// console.
+	// console (or the terminal process itself is gone). Terminate the
+	// client processes attached to this console before exiting, like the
+	// real ConPTY's conhost does when the terminal end of the pipes
+	// breaks.
 	//
 
+	ConPtyTerminateClients();
 	ExitProcess(0);
 	return 0;
 }

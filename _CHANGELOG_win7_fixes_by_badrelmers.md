@@ -31,6 +31,7 @@ The series so far:
 | 0021 | `0021-kxbase-conpty-upta-both-conventions.patch` | The Zed APPCRASH fix (`kxbase.DLL+0x1872`): `UpdateProcThreadAttribute` now accepts the HPCON both as the lpValue itself (MS sample / alacritty) and behind a pointer (documented contract), validated under a VirtualQuery guard |
 | 0022 | `0022-kxbase-conpty-client-stdhandles-fix.patch` | The PowerShell 5.1 CLR20r3 fix (terminal shells): `ConptySpawnClientProcess` clears `STARTF_USESTDHANDLES` when the terminal front end (alacritty / Windows Terminal / node-pty) left the std handles NULL, so the client's console supplies real std handles |
 | 0023 | `0023-kxuser-uxtheme-openthemedatafordpi.patch` | rscode (Electron): the `uxtheme.dll` import is rewritten to `kxuser`, which forwards the whole pre-Win10 uxtheme export set to the real DLL and implements `OpenThemeDataForDpi` (Windows 10 1607) on top of `OpenThemeData` |
+| 0024 | `0024-kexconpty-scrollback-client-termination.patch` | The Zed terminal scrollback fix - `VtDetectAndEmitScroll` compared rows past the end of the grid for every shift above one row, so output bursts never scrolled the terminal; scrolls are now emitted as linefeeds on the bottom row. Plus: the ConPTY agent terminates the console's client processes when the terminal goes away, so shells no longer outlive Zed |
 
 Each patch applies on top of the previous one, in the numbered order.
 
@@ -1245,4 +1246,65 @@ KxUser (uxtheme.c + the def/vcxproj wiring); both DLLs must be redeployed.
 (new), `01-Extended DLLs\KxUser\kxuser.def`,
 `01-Extended DLLs\KxUser\KxUser.vcxproj`,
 `01-Extended DLLs\KxUser\KxUser.vcxproj.filters` (plus this changelog and
+the readme, delivered with this patch).
+
+
+## Patch 0024 - terminal scrollback never grew; the shell outlived Zed
+
+The log27 round brought two ConPTY agent issues after 0022 made the
+terminal panel work at all:
+
+1. No scrollback in the Zed terminal panel. The console screen buffer is
+   the window-sized (W x H) buffer of the windowless console; when the
+   client scrolls it, the renderer is supposed to translate that into a
+   VT scroll so that the terminal emulator's own history grows - that is
+   how every ConPTY/terminal pair builds scrollback (the emulator, not
+   the host, owns the history). VtDetectAndEmitScroll never managed: its
+   comparison loop ran `Height - 1` row pairs for every candidate shift,
+   regardless of the shift size, instead of the `Height - Shift` pairs
+   which actually have to match after a K-row scroll. For a shift of one
+   row the wrong bound happens to be correct, which is why tiny scrolls
+   worked; for every larger shift the loop read past the end of the grid
+   (comparing heap garbage) and the match failed, so the renderer fell
+   back to repainting the whole screen - correct-looking output, zero
+   scrollback. Any output faster than one row per 10 ms poll (dir, banner,
+   PowerShell listings - i.e. exactly the output you would want to scroll
+   back through) always missed, and the scrollbar stayed empty and the
+   wheel did nothing.
+
+   The comparison now pairs exactly the rows that must match after a
+   K-row shift (new row i + K against old row i, for i < Height - K). The
+   emission changed too: instead of `CSI K S` - which some terminal
+   emulators apply to the scroll region without growing scrollback - the
+   renderer parks the terminal cursor on the bottom row and emits one
+   linefeed per scrolled row, the one scrolling operation every terminal
+   emulator (Zed's included) turns into scrollback; the K new bottom rows
+   are repainted right after, exactly like the console's new rows.
+
+2. powershell.exe survived closing Zed. All session-end paths of the agent
+   (the CLOSE control message from ClosePseudoConsole, the control pipe
+   closing when the terminal dies, the output pipe breaking, the input
+   pipe hitting EOF) just called ExitProcess - the client processes
+   attached to the windowless console were left running on a dead console,
+   so the shell hung around forever (its parent, the exited Zed, being
+   listed as parent). The real ConPTY's conhost terminates the attached
+   clients when the terminal end of the pipes breaks, and a console closed
+   by its host takes its clients with it - that behavior was missing. The
+   agent now runs ConPtyTerminateClients() on every session-end path: a
+   console Ctrl-C event first (the polite part; PowerShell's ConsoleHost
+   treats Ctrl-C at the prompt as a line reset, so this rarely finishes
+   the job), then TerminateProcess on every process GetConsoleProcessList
+   reports on this console except the agent itself - which is what csrss
+   does to the clients of a console window the user closed. The path where
+   the shell exits by itself (typing exit) is untouched: it already worked
+   through the client-count check in vtoutput.c.
+
+For the 'is it Zed or us' question: the scrollback defect was ours (the
+renderer never emitted a scroll for bursts). The process-lifetime
+behavior is shared: upstream Zed has known issues about not killing
+terminal children on quit, but on Windows 10 conhost does it for every
+terminal app - and now the agent does the same here.
+
+4 files changed: `KexConPTY\agent.c`, `KexConPTY\vtinput.c`,
+`KexConPTY\vtoutput.c`, `KexConPTY\conptyag.h` (plus this changelog and
 the readme, delivered with this patch).

@@ -13,8 +13,10 @@
 //     passed to CreatePseudoConsole).
 //
 //     The renderer:
-//       - detects whole-screen scroll and emits CSI n S, so that the
-//         terminal's scrollback grows exactly like a real console's;
+//       - detects whole-screen scroll and parks the terminal cursor
+//         on the bottom row, emitting one linefeed per scrolled row, so
+//         that the terminal's scrollback grows exactly like a real
+//         console's (0024);
 //       - repaints only the rows which actually changed;
 //       - emits SGR color runs from the console attributes;
 //       - keeps the terminal's cursor position, visibility, and window
@@ -38,6 +40,14 @@
 // Revision History:
 //
 //     vxiiduu              12-Dec-2026  Initial creation.
+//     badrelmers              24-Dec-2026  0024: the shift comparison
+//                                       ran past the end of the grid for
+//                                       every shift above one row, so
+//                                       output bursts never scrolled the
+//                                       terminal; scrolls are now emitted
+//                                       as linefeeds on the bottom row,
+//                                       which every terminal emulator
+//                                       turns into scrollback.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -414,8 +424,12 @@ STATIC BOOLEAN VtRowsEqual(
 
 //
 // Detect a whole-screen scroll: the new grid equals the old grid shifted up
-// by K rows. When detected, emit CSI K S, move the previous grid up, and
-// mark the bottom K rows dirty.
+// by K rows. When detected, park the terminal cursor on the bottom row and
+// emit one linefeed per scrolled row - a linefeed on the bottom row of the
+// screen is the one scrolling operation every terminal emulator turns into
+// scrollback (0024; this used to emit CSI K S, which some terminal
+// emulators apply to the scroll region without growing scrollback) - move
+// the previous grid up, and mark the bottom K rows dirty.
 //
 
 STATIC VOID VtDetectAndEmitScroll(
@@ -423,6 +437,7 @@ STATIC VOID VtDetectAndEmitScroll(
 {
 	ULONG Shift;
 	ULONG MaximumShift;
+	ULONG ShiftedRows;
 	ULONG Row;
 	ULONG Column;
 	BOOLEAN Scrolled;
@@ -432,23 +447,29 @@ STATIC VOID VtDetectAndEmitScroll(
 	for (Shift = 1; Shift <= MaximumShift; ++Shift) {
 		Scrolled = TRUE;
 
-		for (Row = 0; Row < MaximumShift; ++Row) {
+		//
+		// After a scroll by Shift rows, the new rows 0..(Height - Shift - 1)
+		// equal the old rows Shift..(Height - 1), so exactly those row pairs
+		// are compared: the new row (Row + Shift) against the old row (Row).
+		// (0024: this loop used to compare Height - 1 row pairs no matter
+		// what the shift was, reading past the end of the grid - and
+		// failing the match - for every shift above one row, so any output
+		// faster than one row per poll never scrolled the terminal and the
+		// terminal's scrollback never grew at all.)
+		//
+
+		ShiftedRows = (ULONG) VtHeight - Shift;
+
+		for (Row = 0; Row < ShiftedRows; ++Row) {
 			PCHAR_INFO NewRow;
 			PCHAR_INFO OldRow;
-
-			NewRow = VtCur + (ULONG) VtHeight * 0; // see below
-			OldRow = VtPrev;
-
-			//
-			// Compare the new row (Row + Shift) with the old row (Row).
-			//
 
 			NewRow = VtCur + ((Row + Shift) * (ULONG) VtWidth);
 			OldRow = VtPrev + (Row * (ULONG) VtWidth);
 
 			for (Column = 0; Column < (ULONG) VtWidth; ++Column) {
 				if (NewRow[Column].Char.UnicodeChar != OldRow[Column].Char.UnicodeChar ||
-					NewRow[Column].Attributes != OldRow[Column].Attributes) {
+						NewRow[Column].Attributes != OldRow[Column].Attributes) {
 
 					Scrolled = FALSE;
 					break;
@@ -462,12 +483,19 @@ STATIC VOID VtDetectAndEmitScroll(
 
 		if (Scrolled) {
 			//
-			// Emit CSI Shift S.
+			// Park the terminal cursor on the bottom row and emit one
+			// linefeed per scrolled row; each one scrolls the whole screen
+			// up by a row and moves the top row into the terminal's
+			// scrollback. The Shift new bottom rows are repainted right
+			// after this, and the terminal cursor is put back at the
+			// console's position at the end of the render cycle.
 			//
 
-			VtOutRaw((CONST BYTE *) "\x1b[", 2);
-			VtOutDecimal(Shift);
-			VtOutByte('S');
+			VtOutCup((ULONG) VtHeight, 1);
+
+			for (Row = 0; Row < Shift; ++Row) {
+				VtOutByte('\n');
+			}
 
 			//
 			// Move the previous grid content up by Shift rows and mark the
@@ -480,9 +508,9 @@ STATIC VOID VtDetectAndEmitScroll(
 				RowsToMove = (ULONG) VtHeight - Shift;
 
 				CopyMemory(
-					VtPrev,
-					VtPrev + (Shift * (ULONG) VtWidth),
-					RowsToMove * (ULONG) VtWidth * sizeof(CHAR_INFO));
+						VtPrev,
+						VtPrev + (Shift * (ULONG) VtWidth),
+						RowsToMove * (ULONG) VtWidth * sizeof(CHAR_INFO));
 			}
 
 			for (Row = (ULONG) VtHeight - Shift; Row < (ULONG) VtHeight; ++Row) {

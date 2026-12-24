@@ -608,3 +608,24 @@ static import which the loader resolves before any rscode code runs.
    Win32 app must still render themed UI - the forwarder set is a superset
    of the Windows 7 uxtheme export table, so nothing that resolved before
    the redirection may change behavior.
+
+## Testing after patch 0024 (scrollback + client termination)
+
+1. Apply 0024, rebuild and redeploy `KexConPTY.exe` (the agent is a
+   standalone exe; nothing else changes).
+2. In Zed's terminal panel, run something with a burst of output - `dir
+   /s` or `Get-Process` - more rows than the panel is tall. The scrollbar
+   must fill in, mouse wheel (and Shift+PageUp) must scroll back to the
+   old lines, and new output must keep arriving at the bottom while
+   scrolled-up.
+3. Close Zed entirely while a shell is sitting at a prompt, then check
+   Task Manager: powershell.exe (and KexConPTY.exe) must be gone within
+   about a second. Close only the terminal panel (which routes through
+   ClosePseudoConsole) and verify the same.
+4. The unchanged paths: `exit` inside the shell must still end the
+   session cleanly, and resizing the panel must still reflow the console.
+5. If scrollback still does not grow in Zed after this, then the
+   remaining gap is in Zed's terminal view itself, not in this layer -
+   the agent's output stream then demonstrably carries the scrolls, and
+   that would be an upstream Zed issue to file (test the same KexConPTY
+   stream against another terminal to prove it).

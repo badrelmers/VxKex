@@ -28,6 +28,10 @@
 // Revision History:
 //
 //     vxiiduu              12-Dec-2026  Initial creation.
+//     badrelmers              24-Dec-2026  0024: the input-pipe EOF path
+//                                       now terminates the console's
+//                                       client processes before the
+//                                       agent exits.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -909,9 +913,13 @@ DWORD WINAPI ConPtyInputThread(
 	}
 
 	//
-	// The input pipe is gone: the terminal closed the pseudo console.
+	// The input pipe is gone: the terminal closed the pseudo console (or
+	// the terminal process itself is gone). Terminate the client
+	// processes attached to this console before exiting, like the real
+	// ConPTY's conhost does when the terminal end of the pipes breaks.
 	//
 
+	ConPtyTerminateClients();
 	ExitProcess(0);
 	return 0;
 }
