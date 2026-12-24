@@ -32,6 +32,28 @@
 //                                       now terminates the console's
 //                                       client processes before the
 //                                       agent exits.
+//     badrelmers              26-Dec-2026  0026: a terminal ^C byte now
+//                                       raises the console Ctrl-C event
+//                                       itself (GenerateConsoleCtrlEvent)
+//                                       in addition to the injected key
+//                                       record, so Ctrl-C has its effect
+//                                       no matter whether the client
+//                                       reads cooked or raw input; a lone
+//                                       ESC byte at the end of a read
+//                                       batch is recognized as the Esc key
+//                                       after a short grace period (it
+//                                       used to be swallowed until the
+//                                       next key arrived, and was then
+//                                       misparsed as Alt+key); an OSC
+//                                       string which never terminates
+//                                       can no longer wedge the parser and
+//                                       swallow every subsequent input
+//                                       byte; WriteConsoleInput is retried
+//                                       instead of silently dropping
+//                                       records when the console input
+//                                       buffer is momentarily full; and
+//                                       the diagnostic counters for
+//                                       KEXCONPTY_DIAG were added.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -68,6 +90,7 @@ typedef struct _VT_PARSER_STATE {
 	ULONG Utf8BytesRemaining;
 	ULONG X10MouseBytesRemaining;
 	ULONG X10MouseData[3];
+	ULONG OscBytesSeen;	// 0026: runaway-OSC guard
 } VT_PARSER_STATE;
 
 STATIC VT_PARSER_STATE VtParser;
@@ -76,23 +99,61 @@ STATIC INPUT_RECORD VtEventBatch[VT_INPUT_EVENT_BATCH];
 STATIC ULONG VtEventCount;
 
 //
-// Flush pending input records into the console.
+// Diagnostic counters (0026), read by the diagnostic log writer in
+// vtoutput.c.
 //
+
+ULONG ConPtyDiagInputBytes;
+ULONG ConPtyDiagCtrlCCount;
+ULONG ConPtyDiagEventsInjected;
+
+//
+// Flush pending input records into the console. The console input buffer is
+// finite; if a client is not reading for a moment (startup, a modal dialog,
+// a big paste), WriteConsoleInput can accept fewer records than requested,
+// and a failed or partial write used to drop the remainder silently. The
+// write is now retried for a while before giving up, so keystrokes are not
+// lost (0026).
+//
+
+#define VT_INPUT_WRITE_ATTEMPTS 50
 
 STATIC VOID VtFlushEvents(
 	VOID)
 {
-	ULONG EventsWritten;
+	ULONG Remaining;
+	ULONG Attempt;
 
 	if (VtEventCount == 0) {
 		return;
 	}
 
-	WriteConsoleInputW(
+	Remaining = VtEventCount;
+	Attempt = 0;
+
+	while (Remaining > 0) {
+		ULONG Written;
+
+		Written = 0;
+
+		if (WriteConsoleInputW(
 		ConPtyAgentState.ConIn,
-		VtEventBatch,
-		VtEventCount,
-		&EventsWritten);
+			&VtEventBatch[VtEventCount - Remaining],
+			Remaining,
+			&Written) && Written > 0) {
+
+			ConPtyDiagEventsInjected += Written;
+			Remaining -= Written;
+			Attempt = 0;
+			continue;
+		}
+
+		if (++Attempt >= VT_INPUT_WRITE_ATTEMPTS) {
+			break;
+		}
+
+		Sleep(10);
+	}
 
 	VtEventCount = 0;
 }
@@ -240,6 +301,16 @@ STATIC VOID VtEmitChar(
 // ENABLE_PROCESSED_INPUT the console turns it into a CTRL_C_EVENT for the
 // client.
 //
+// 0026: for ^C the console Ctrl-C event is raised explicitly as well
+// (GenerateConsoleCtrlEvent), exactly like the real ConPTY's conhost does
+// for a terminal ^C. The injected key record above is what a raw-input
+// client (PSReadLine-style line editors) processes; the explicit event
+// guarantees the signal reaches every attached process even when nobody is
+// sitting in the cooked read path. A cooked-mode client which also derives
+// a signal from the queued record sees the interrupt twice, which is
+// cosmetic; a missing Ctrl-C entirely, which is what log29-era sessions
+// had, is not.
+//
 
 STATIC VOID VtEmitControlChar(
 	IN	BYTE	Character)
@@ -291,6 +362,10 @@ STATIC VOID VtEmitControlChar(
 		UnicodeChar,
 		ControlKeyState,
 		0);
+
+	if (Character == 0x03) {
+		GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0);
+	}
 }
 
 //
@@ -742,6 +817,7 @@ STATIC VOID VtProcessByte(
 
 		case L']':
 			VtParser.State = VT_STATE_OSC;
+			VtParser.OscBytesSeen = 0;
 			return;
 
 		case 0x1B:
@@ -834,6 +910,20 @@ STATIC VOID VtProcessByte(
 		return;
 
 	case VT_STATE_OSC:
+                //
+                // An OSC string ends at BEL or ESC \. A malformed or hostile
+                // string which never terminates would otherwise wedge the
+                // parser in this state forever and silently swallow every
+                // input byte which follows (0026), so the state is reset after
+                // a generous maximum length.
+                //
+
+		if (++VtParser.OscBytesSeen > 4096) {
+			VtParser.State = VT_STATE_GROUND;
+			VtParser.OscBytesSeen = 0;
+			return;
+		}
+
 		if (Character == 0x07) {
 			VtParser.State = VT_STATE_GROUND;
 		} else if (Character == 0x1B) {
@@ -905,8 +995,44 @@ DWORD WINAPI ConPtyInputThread(
 
 		ULONG Index;
 
+		ConPtyDiagInputBytes += BytesRead;
+
 		for (Index = 0; Index < BytesRead; ++Index) {
+			if (Buffer[Index] == 0x03) {
+				++ConPtyDiagCtrlCCount;
+			}
+
 			VtProcessByte(Buffer[Index]);
+		}
+
+                //
+                // A lone ESC byte at the very end of this batch is either the
+                // Esc key, or the first byte of a sequence which the pipe split
+                // across two reads. Give the pipe a short grace period: if more
+                // input has arrived by then, the sequence continues in the next
+                // read; if not, this was the Esc key on its own (0026 - it used
+                // to sit in the parser until the next keystroke arrived and was
+                // then misparsed as Alt+key).
+                //
+
+		if (VtParser.State == VT_STATE_ESC) {
+			ULONG Available;
+
+			Sleep(30);
+
+			Available = 0;
+
+			if (!PeekNamedPipe(
+				ConPtyAgentState.InputPipe,
+				NULL,
+				0,
+				NULL,
+				&Available,
+				NULL) || Available == 0) {
+
+				VtEmitKey(VK_ESCAPE, 0, 0, 0);
+				VtParser.State = VT_STATE_GROUND;
+			}
 		}
 
 		VtFlushEvents();

@@ -44,6 +44,16 @@
 //                                       module handles; rscode resolves
 //                                       the export dynamically from
 //                                       both.
+//     badrelmers              26-Dec-2026  0026: serve the dbghelp
+//                                       inline-context family (Windows 8
+//                                       dbghelp additions) -
+//                                       SymFromInlineContextW with a real
+//                                       SymFromAddrW implementation, plus
+//                                       benign answers for the rest of
+//                                       the family; rscode's Rust
+//                                       backtrace support died on the
+//                                       missing SymFromInlineContextW
+//                                       (log29).
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -126,6 +136,242 @@ STATIC HRESULT WINAPI StubDwmIsNonClientRenderingEnabled(
         return E_NOTIMPL;
 }
 
+//
+// The dbghelp "inline context" family (Windows 8 dbghelp.dll additions).
+//
+// Rust's backtrace support (std::backtrace and the backtrace crate, which
+// every Rust program - rscode included - initializes when it prepares its
+// panic machinery) resolves SymFromInlineContextW from dbghelp.dll by name
+// when it loads the symbol handler, and treats a failed resolution as a
+// fatal failure of the whole facility: the log29 round shows twenty-one
+// failed lookups of this one export and then the program gave up. The
+// Windows 7 dbghelp.dll predates the inline-context functions entirely.
+//
+// The served implementations degrade to what the Windows 7 dbghelp can do.
+// The "inline context" (a small integer distinguishing inlined call frames
+// which share one address) does not exist on a Windows 7 dbghelp, so it is
+// accepted and ignored, and symbolization is performed by address exactly
+// like SymFromAddrW performs it. This is fully correct for every frame a
+// Windows 7 binary produces, since inlining information is the only thing
+// the newer API adds. The line-number variants have no faithful Windows 7
+// fallback (the W and ANSI line structures are not interchangeable), so
+// they answer a benign "not found" and the caller keeps its fallback path;
+// the inline trace helpers report that there is no inline trace to expand,
+// which on Windows 7 is the truth.
+//
+// SymFromAddrW itself is resolved from the real dbghelp.dll loaded in the
+// process at run time (it has existed since DbgHelp 5.1, so the Windows 7
+// copy has it), and the resolution is cached.
+//
+
+typedef BOOLEAN (WINAPI *PFN_STUB_SymFromAddrW)(
+        IN      PVOID           ProcessHandle,
+        IN      ULONG64         Address,
+        OUT     PULONG64        Displacement OPTIONAL,
+        IN      PVOID           Symbol);              // PSYMBOL_INFOW
+
+typedef BOOLEAN (WINAPI *PFN_STUB_SymFromAddrA)(
+        IN      PVOID           ProcessHandle,
+        IN      ULONG64         Address,
+        OUT     PULONG64        Displacement OPTIONAL,
+        IN      PVOID           Symbol);              // PSYMBOL_INFO
+
+STATIC PVOID StubDbgHelpModuleBase;
+STATIC PFN_STUB_SymFromAddrW StubSymFromAddrW;
+STATIC PFN_STUB_SymFromAddrA StubSymFromAddrA;
+
+//
+// Resolve (once) the real dbghelp.dll which the application loaded, and the
+// two by-address symbol functions from it. A benign race between threads
+// initializing these simultaneously is harmless - both callers resolve the
+// same values.
+//
+
+STATIC VOID StubpResolveDbgHelpFunctions(
+        VOID)
+{
+        UNICODE_STRING DbgHelpBaseName;
+        ANSI_STRING SymFromAddrWName;
+        ANSI_STRING SymFromAddrName;
+        NTSTATUS Status;
+
+        RtlInitConstantUnicodeString(&DbgHelpBaseName, L"dbghelp.dll");
+
+        if (StubDbgHelpModuleBase == NULL) {
+                Status = LdrGetDllHandleByName(&DbgHelpBaseName, NULL, &StubDbgHelpModuleBase);
+
+                if (!NT_SUCCESS(Status)) {
+                        return;
+                }
+        }
+
+        if (StubSymFromAddrW == NULL) {
+                RtlInitConstantAnsiString(&SymFromAddrWName, "SymFromAddrW");
+
+                LdrGetProcedureAddress(
+                        StubDbgHelpModuleBase,
+                        &SymFromAddrWName,
+                        0,
+                        (PPVOID) &StubSymFromAddrW);
+        }
+
+        if (StubSymFromAddrA == NULL) {
+                RtlInitConstantAnsiString(&SymFromAddrName, "SymFromAddr");
+
+                LdrGetProcedureAddress(
+                        StubDbgHelpModuleBase,
+                        &SymFromAddrName,
+                        0,
+                        (PPVOID) &StubSymFromAddrA);
+        }
+}
+
+//
+// SymFromInlineContextW (dbghelp.dll, Windows 8+). The inline context is
+// ignored and the symbol is looked up by address with the real
+// SymFromAddrW from the loaded dbghelp.dll. If dbghelp.dll is not loaded
+// (the lookup can only happen when it is, so this is theoretical), or the
+// older function is unavailable, the stub reports "symbol not found",
+// which is the answer the caller would have received on Windows 7 without
+// VxKex.
+//
+
+STATIC BOOLEAN WINAPI StubSymFromInlineContextW(
+        IN      PVOID           ProcessHandle,
+        IN      ULONG64         Address,
+        IN      ULONG           InlineContext,
+        OUT     PULONG64        Displacement OPTIONAL,
+        IN      PVOID           Symbol)              // PSYMBOL_INFOW
+{
+        UNREFERENCED_PARAMETER(InlineContext);
+
+        StubpResolveDbgHelpFunctions();
+
+        if (StubSymFromAddrW == NULL) {
+                return FALSE;
+        }
+
+        return StubSymFromAddrW(ProcessHandle, Address, Displacement, Symbol);
+}
+
+//
+// SymFromInlineContext (dbghelp.dll, Windows 8+) - the ANSI counterpart,
+// served the same way through the real SymFromAddr.
+//
+
+STATIC BOOLEAN WINAPI StubSymFromInlineContextA(
+        IN      PVOID           ProcessHandle,
+        IN      ULONG64         Address,
+        IN      ULONG           InlineContext,
+        OUT     PULONG64        Displacement OPTIONAL,
+        IN      PVOID           Symbol)              // PSYMBOL_INFO
+{
+        UNREFERENCED_PARAMETER(InlineContext);
+
+        StubpResolveDbgHelpFunctions();
+
+        if (StubSymFromAddrA == NULL) {
+                return FALSE;
+        }
+
+        return StubSymFromAddrA(ProcessHandle, Address, Displacement, Symbol);
+}
+
+//
+// SymGetLineFromInlineContextW / SymGetLineFromInlineContext (dbghelp.dll,
+// Windows 8+). There is no faithful Windows 7 fallback (the wide and ANSI
+// IMAGEHLP_LINE structures are not interchangeable), so the stub answers
+// "line not found" without touching any output parameter; callers which
+// resolve it dynamically already handle the "no line information" case.
+//
+
+STATIC BOOLEAN WINAPI StubSymGetLineFromInlineContextW(
+        IN      PVOID           ProcessHandle,
+        IN      ULONG64         Address,
+        IN      ULONG           InlineContext,
+        OUT     PULONG64        Displacement OPTIONAL,
+        IN      PVOID           Line)                // PIMAGEHLP_LINEW64
+{
+        UNREFERENCED_PARAMETER(ProcessHandle);
+        UNREFERENCED_PARAMETER(Address);
+        UNREFERENCED_PARAMETER(InlineContext);
+        UNREFERENCED_PARAMETER(Displacement);
+        UNREFERENCED_PARAMETER(Line);
+
+        return FALSE;
+}
+
+//
+// SymAddrIncludeInlineTrace (dbghelp.dll, Windows 8+) reports how many
+// inline frames live at an address. On Windows 7 the answer is always zero,
+// which is the truth: nothing on the system carries inline information.
+//
+
+STATIC ULONG WINAPI StubSymAddrIncludeInlineTrace(
+        IN      PVOID           ProcessHandle,
+        IN      ULONG64         Address)
+{
+        UNREFERENCED_PARAMETER(ProcessHandle);
+        UNREFERENCED_PARAMETER(Address);
+
+        return 0;
+}
+
+//
+// SymQueryInlineTrace (dbghelp.dll, Windows 8+) splits an address into
+// inline contexts. With no inline trace in existence there is nothing to
+// report; the stub fails the call without touching any output parameter so
+// callers take their no-inline fallback path.
+//
+
+STATIC BOOLEAN WINAPI StubSymQueryInlineTrace(
+        IN      PVOID           ProcessHandle,
+        IN      ULONG64         StartAddress,
+        IN      ULONG64         StartContext,
+        OUT     PULONG64        InnerAddress,
+        OUT     PULONG          InnerContext,
+        OUT     PULONG64        OuterAddress)
+{
+        UNREFERENCED_PARAMETER(ProcessHandle);
+        UNREFERENCED_PARAMETER(StartAddress);
+        UNREFERENCED_PARAMETER(StartContext);
+        UNREFERENCED_PARAMETER(InnerAddress);
+        UNREFERENCED_PARAMETER(InnerContext);
+        UNREFERENCED_PARAMETER(OuterAddress);
+
+        return FALSE;
+}
+
+//
+// SymSetScopeFromAddr / SymSetScopeFromInlineContext (dbghelp.dll,
+// Windows 8+) select the scope used by subsequent symbol enumeration. The
+// Windows 7 dbghelp has no scope concept; answering success keeps callers
+// on their normal enumeration path, which is what they do on Windows 7
+// anyway.
+//
+
+STATIC BOOLEAN WINAPI StubSymSetScopeFromAddr(
+        IN      PVOID           ProcessHandle,
+        IN      ULONG64         Address)
+{
+        UNREFERENCED_PARAMETER(ProcessHandle);
+        UNREFERENCED_PARAMETER(Address);
+
+        return TRUE;
+}
+
+STATIC BOOLEAN WINAPI StubSymSetScopeFromInlineContext(
+        IN      PVOID           ProcessHandle,
+        IN      ULONG64         Address,
+        IN      ULONG           InlineContext)
+{
+        UNREFERENCED_PARAMETER(ProcessHandle);
+        UNREFERENCED_PARAMETER(Address);
+        UNREFERENCED_PARAMETER(InlineContext);
+
+        return TRUE;
+}
+
 typedef struct _W8_EXPORT_STUB {
         PCWSTR  BaseDllName;    // base name of the DLL searched for the export
         PCSTR   ProcedureName;  // export name requested by the caller
@@ -138,6 +384,14 @@ STATIC CONST W8_EXPORT_STUB W8ExportStubs[] = {
         { L"dwmapi.dll",        "DwmIsNonClientRenderingEnabled",       StubDwmIsNonClientRenderingEnabled },
         { L"api-ms-win-core-synch-l1-2-0.dll", "InitializeCriticalSectionEx", StubInitializeCriticalSectionEx },
         { L"kxbase.dll",                        "InitializeCriticalSectionEx", StubInitializeCriticalSectionEx },
+        { L"dbghelp.dll",        "SymFromInlineContextW",                StubSymFromInlineContextW },
+        { L"dbghelp.dll",        "SymFromInlineContext",                 StubSymFromInlineContextA },
+        { L"dbghelp.dll",        "SymGetLineFromInlineContextW",         StubSymGetLineFromInlineContextW },
+        { L"dbghelp.dll",        "SymGetLineFromInlineContext",          StubSymGetLineFromInlineContextW },
+        { L"dbghelp.dll",        "SymAddrIncludeInlineTrace",            StubSymAddrIncludeInlineTrace },
+        { L"dbghelp.dll",        "SymQueryInlineTrace",                  StubSymQueryInlineTrace },
+        { L"dbghelp.dll",        "SymSetScopeFromAddr",                  StubSymSetScopeFromAddr },
+        { L"dbghelp.dll",        "SymSetScopeFromInlineContext",         StubSymSetScopeFromInlineContext },
 };
 
 //

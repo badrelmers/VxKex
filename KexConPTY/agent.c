@@ -52,6 +52,19 @@
 //                                       session-end path, so the shell
 //                                       does not outlive the terminal
 //                                       that spawned it.
+//     badrelmers              26-Dec-2026  0026: the resize now verifies
+//                                       the final geometry and falls back
+//                                       to the shrink-window/set-buffer/
+//                                       grow-window order which the
+//                                       console never rejects, so the
+//                                       requested size is actually
+//                                       reached. A silently failed resize
+//                                       left the console at its default
+//                                       geometry while the terminal kept
+//                                       the requested one - every row the
+//                                       renderer then repainted was at a
+//                                       different row than the terminal
+//                                       expected.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -190,9 +203,53 @@ STATIC ULONG ConPtyTokenizeCommandLine(
 }
 
 //
+// Returns TRUE when both the console screen buffer and the visible window
+// have exactly the requested dimensions. The renderer adapts to whatever
+// geometry the console actually has (it reads the window rectangle every
+// cycle), but a geometry which does not match what the terminal believes is
+// exactly the situation which produces a console whose rows do not line up
+// with the terminal's rows, so callers check this after resizing.
+//
+
+BOOLEAN ConPtyConsoleGeometryMatches(
+	IN	HANDLE	ConsoleHandle,
+	IN	SHORT	Width,
+	IN	SHORT	Height)
+{
+	CONSOLE_SCREEN_BUFFER_INFO Info;
+
+	if (!GetConsoleScreenBufferInfo(ConsoleHandle, &Info)) {
+		return FALSE;
+	}
+
+	if (Info.dwSize.X != Width || Info.dwSize.Y != Height) {
+		return FALSE;
+	}
+
+	if ((SHORT) (Info.srWindow.Right - Info.srWindow.Left + 1) != Width ||
+		(SHORT) (Info.srWindow.Bottom - Info.srWindow.Top + 1) != Height) {
+
+		return FALSE;
+	}
+
+	return TRUE;
+}
+
+//
 // Resize the console to the given dimensions (the classic
 // SetConsoleScreenBufferSize / SetConsoleWindowInfo dance, which must cope
 // with the constraint that the window must always fit inside the buffer).
+//
+// The first two ordering attempts are kept from 0020 because they are enough
+// in the common cases. When they fail, or when they "succeed" without
+// actually producing the requested geometry (SetConsoleWindowInfo with a
+// rect larger than the current buffer fails, and a SetConsoleScreenBufferSize
+// which would make the buffer smaller than the window fails too, so a grow
+// out of a fresh default console can leave both calls failing while the
+// console keeps its 80x25-ish default), the robust order is used: shrink the
+// window to 1x1 (which fits in every buffer), set the buffer to the requested
+// size, then grow the window back. The result is verified, and the renderer
+// adapts to the actual geometry in any case.
 //
 
 BOOLEAN ConPtyResizeConsole(
@@ -235,6 +292,30 @@ BOOLEAN ConPtyResizeConsole(
 		}
 	}
 
+	if (!Success || !ConPtyConsoleGeometryMatches(ConsoleHandle, Width, Height)) {
+                //
+                // The robust order: shrink the window to 1x1 (which fits inside
+                // any buffer), set the buffer to the requested size, then grow
+                // the window back. This order is never rejected by the
+                // window-must-fit-in-buffer constraint.
+                //
+
+		SMALL_RECT OneByOne;
+
+		OneByOne.Left = 0;
+		OneByOne.Top = 0;
+		OneByOne.Right = 0;
+		OneByOne.Bottom = 0;
+
+		SetConsoleWindowInfo(ConsoleHandle, TRUE, &OneByOne);
+
+		Success = SetConsoleScreenBufferSize(ConsoleHandle, BufferSize);
+
+		if (Success) {
+			Success = SetConsoleWindowInfo(ConsoleHandle, TRUE, &WindowRectangle);
+		}
+	}
+
 	if (!Success) {
 		//
 		// Some widths are impossible on legacy consoles (e.g. exactly 1).
@@ -244,7 +325,8 @@ BOOLEAN ConPtyResizeConsole(
 		SetConsoleWindowInfo(ConsoleHandle, TRUE, &WindowRectangle);
 	}
 
-	return (BOOLEAN) Success;
+	return (BOOLEAN) (Success &&
+		ConPtyConsoleGeometryMatches(ConsoleHandle, Width, Height));
 }
 
 //

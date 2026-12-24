@@ -35,7 +35,13 @@ D3D11 interop, at the repository root) and
 
 ### Option 1 - git patches (chained)
 
-Apply the patches in the numbered order, each on top of the previous one:
+Apply the patches in the numbered order, each on top of the previous
+one. (0026 and later: the patch is generated directly from a fresh clone
+of the repository at the commit the round starts from - "Patch 0025",
+1c3a005 for 0026 - so its pre-images match the tree byte for byte; commit
+the accepted rounds to the repository and every future patch keeps that
+guarantee. The 0025 patch's four failing files were the last one produced
+from a reconstruction instead.)
 
 ```
 git apply 0001-conpty-kexconpty-win10-terminal-support.patch
@@ -668,3 +674,46 @@ Then:
    The `KexCfgTask-*.dat` file which briefly appears in `%TEMP%` must be
    gone after the task runs. Short paths and the CLI must keep working
    exactly as before.
+
+## Testing after patch 0026 (rscode dbghelp APIs, the invisible input line, Ctrl-C, console hardening)
+
+Build and redeploy, per component:
+
+- **KexDll** (stubapi.c): `KexDLL.dll` in Kex64.
+- **KexConPTY** (agent.c, conptyag.h, vtinput.c, vtoutput.c):
+  `KexConPTY.exe`.
+
+Then:
+
+1. **rscode**: run it. The VxKex log must show the 0026 stub marker
+   `Served a stub for the Windows 8+ export "SymFromInlineContextW"`,
+   and rscode must get past the point where it died in log29 (the
+   twenty-one failed lookups). If it still fails, send the new VxKex
+   debug log - the next missing API, if any, is what the log will say.
+2. **The invisible input line**: open a terminal in Zed, run enough
+   output to reach the bottom (`Get-Process` twice is enough), then
+   type a command and press Enter. The typed text and the result must
+   appear immediately - not one Enter later. Type a few more commands
+   in a row: each must appear as it happens.
+3. **Ctrl-C**: press Ctrl-C at the powershell prompt: the line must be
+   discarded (new prompt). Run `ping -t 127.0.0.1` and press Ctrl-C:
+   the ping must stop.
+4. **Esc key**: press Esc at the prompt (with some text typed first):
+   the line must clear immediately, not on the next key.
+5. **Paste**: paste a 50+ line block into the prompt: nothing may be
+   lost (a partial paste previously lost the tail whenever the console
+   input buffer filled).
+6. **Resizes**: drag the Zed terminal pane around and make it big and
+   small; open a second pane and back. Output, echo, and selection must
+   stay aligned to the pane's grid - the console is now forced to the
+   requested geometry (window and buffer) by a verified three-step
+   resize.
+7. **If anything still misbehaves**: set the environment variable
+   `KEXCONPTY_DIAG=1` (system-wide, so the agent - a child of Zed -
+   inherits it; or in the shell that launches Zed), reproduce the
+   glitch, close the terminal, and send
+   `%TEMP%\KexConPTY-diag-<pid>.log` (one file per terminal pane; the
+   pid matches KexConPTY.exe in Task Manager). It records the console
+   geometry, the grid the renderer used, the emitted VT bytes, and the
+   input counters per cycle - that file alone settles any remaining
+   "the terminal shows something other than the console" report.

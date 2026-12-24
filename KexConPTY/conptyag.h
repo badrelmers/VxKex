@@ -23,6 +23,8 @@
 //
 //     badrelmers              12-Dec-2026  Initial creation.
 //     badrelmers              24-Dec-2026  0024: declare ConPtyTerminateClients.
+//     badrelmers              26-Dec-2026  0026: declare ConPtyConsoleGeometryMatches
+//                                       and the input-side diagnostic counters.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -71,10 +73,32 @@ typedef struct _CONPTY_AGENT_STATE {
 extern CONPTY_AGENT_STATE ConPtyAgentState;
 
 //
+// Input-side diagnostic counters (0026), updated by vtinput.c and read by
+// the diagnostic log writer in vtoutput.c. These count what actually
+// arrived from the terminal and what actually reached the console, which is
+// the ground truth needed to pin down any residual "the terminal shows
+// something other than what I typed" behavior.
+//
+
+extern ULONG ConPtyDiagInputBytes;	// total VT input bytes received
+extern ULONG ConPtyDiagCtrlCCount;	// ^C (0x03) bytes received from the terminal
+extern ULONG ConPtyDiagEventsInjected;	// input records injected into the console
+
+//
 // agent.c
 //
 
 BOOLEAN ConPtyResizeConsole(
+	IN	HANDLE	ConsoleHandle,
+	IN	SHORT	Width,
+	IN	SHORT	Height);
+
+//
+// Returns TRUE when both the console screen buffer and the visible window
+// have exactly the requested dimensions.
+//
+
+BOOLEAN ConPtyConsoleGeometryMatches(
 	IN	HANDLE	ConsoleHandle,
 	IN	SHORT	Width,
 	IN	SHORT	Height);

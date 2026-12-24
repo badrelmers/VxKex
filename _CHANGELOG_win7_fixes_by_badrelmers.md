@@ -1455,3 +1455,145 @@ Version bumped to **1.2.3.2390** (vautogen.ini and vautogen.h).
 the readme, delivered with this patch).
 
 by badrelmers
+
+<!-- 0026 starts here -->
+
+## Patch 0026 - rscode's dbghelp APIs, the invisible input line, Ctrl-C, and the console hardening round
+
+The log29 round. rscode's remaining missing API, the terminal's
+"the line I typed does not appear until I press Enter again" behavior,
+dead Ctrl-C, a swallowed Esc key, and the silent resize failure which
+puts the console and the terminal on different row grids - all fixed
+or instrumented here.
+
+### rscode died on the missing dbghelp inline-context family
+
+rscode ran with the 0025 fixes in place (the log29 VxKex log shows the
+`InitializeCriticalSectionEx` stub being served and the fibers apiset
+loading through the retry), and failed on exactly one remaining
+missing export: `SymFromInlineContextW` from `dbghelp.dll` - resolved
+dynamically, twenty-one times, all failing; the process gave up right
+after. Rust's `backtrace` support (std::backtrace and the backtrace
+crate, initialized by every Rust program when it prepares its panic
+machinery) requires the Windows 8 dbghelp additions which the Windows 7
+`dbghelp.dll` predates.
+
+The stub table in `KexDll\stubapi.c` now serves the whole family.
+`SymFromInlineContextW` is served with a real implementation: the inline
+context (a small integer distinguishing inlined call frames which share
+one address) does not exist on a Windows 7 dbghelp, so it is accepted
+and ignored, and the symbol is looked up by address through the real
+`SymFromAddrW`, resolved at run time from the `dbghelp.dll` the
+application itself loaded and cached. This is fully correct for every
+frame a Windows 7 binary produces. The ANSI counterpart
+`SymFromInlineContext` is served the same way through `SymFromAddr`.
+The line-number variants (`SymGetLineFromInlineContextW`, and the ANSI
+version) answer a benign "not found" (the wide and ANSI IMAGEHLP_LINE
+structures are not interchangeable, so there is no faithful Windows 7
+fallback; line information degrades, symbol information does not), and
+the trace helpers answer as a system with no inline trace in existence
+would: `SymAddrIncludeInlineTrace` reports zero,
+`SymQueryInlineTrace` fails, and the scope selectors succeed as no-ops.
+
+### The terminal's input line appeared one round late
+
+The 0025-style symptom report: typing at the bottom row of the console,
+the echo and the result of pressing Enter only appeared after the NEXT
+Enter - every input line became visible exactly one round late. Two
+defects with this signature are fixed, and the rest is instrumented:
+
+1. The row under the console cursor is now repainted unconditionally on
+   every cycle in which anything at all changed (`vtoutput.c`). The
+   active row - the one the shell is echoing the current input line
+   into - is the one row whose timely display is user-visible, so it is
+   never left to the row comparison. A missed repaint of exactly this
+   row produces precisely the reported symptom.
+
+2. The console resize is now verified and, when the two-order dance
+   does not reach the requested geometry, completed with the
+   shrink-window/set-buffer/grow-window order which the console never
+   rejects (`agent.c`). A fresh `CREATE_NO_WINDOW` console starts at
+   the registry default geometry; growing it out of that state can
+   leave both `SetConsoleWindowInfo` and `SetConsoleScreenBufferSize`
+   failing (the window must always fit inside the buffer) while the
+   callers believed the resize had worked - and then the renderer
+   repainted the console's default rows onto a terminal which believed
+   it had the requested size, so console row N landed on terminal row
+   M(N), every scroll landed at the wrong row, and the bottom row - the
+   input line - was somewhere it was never displayed. The renderer has
+   always adapted to the console's real geometry; now the geometry is
+   forced to actually match what the terminal requested.
+
+3. For whatever remains: the `KEXCONPTY_DIAG` environment variable
+   turns on a per-cycle diagnostic log
+   (`%TEMP%\KexConPTY-diag-<pid>.log`) which records the console
+   buffer, the visible window rectangle, the cursor position, the
+   grid the renderer used, the VT bytes emitted, and the input
+   counters (bytes received, ^C bytes, records injected) every 500 ms
+   and on every geometry change. The next round of "the terminal shows
+   something other than what I typed" is decidable from that file
+   alone.
+
+### Ctrl-C had no effect
+
+A terminal ^C byte (0x03) was translated into the same KEY_EVENT
+record a real keyboard produces, which the console handles when a
+client is in the cooked read path - but nothing guaranteed the signal
+reached the client when nobody was. The real ConPTY's conhost raises
+the console Ctrl-C event itself for a terminal ^C, and the agent now
+does the same: `GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0)` accompanies
+the injected key record (`vtinput.c`), so Ctrl-C interrupts whatever
+is attached to the console no matter how it reads its input. A
+cooked-mode client which also derives a signal from the queued record
+sees the interrupt twice; that is cosmetic. The input-side counters
+record every 0x03 byte the terminal sent, so if Ctrl-C is ever dead
+again it is immediately visible whether the byte even arrived.
+
+### The Esc key was swallowed, and an unterminated OSC ate all input
+
+Two smaller input-parser defects:
+
+1. A lone ESC byte - the Esc key - left the parser waiting for a
+   second byte that never came; the Esc registered nothing, and the
+   next keystroke was then misparsed as Alt+key. The input thread now
+   recognizes a bare ESC at the end of a read batch as the Esc key
+   after a 30 ms grace period checked with `PeekNamedPipe` (a genuine
+   multi-byte sequence split across two reads by the pipe continues
+   in the next read instead).
+
+2. An OSC string which never terminated (a malformed title report)
+   wedged the parser in the OSC state forever, silently swallowing
+   every subsequent input byte - typed keys stopped reaching the
+   console until some later accident reset the state. The OSC state
+   now resets after 4096 bytes.
+
+3. `WriteConsoleInput` failures used to drop the pending records
+   silently (the console input buffer is finite; a client which is not
+   reading for a moment - startup, a modal dialog, a large paste -
+   fills it). The write is now retried for up to ~500 ms before giving
+   up.
+
+### How this patch was produced (the 0025 apply failure)
+
+Patch 0025 failed to apply on the real repository for four of its
+files (`vautogen.h`, `vautogen.ini`, `KexCfg\cmdline.c`,
+`KxCfgHlp\elevate.c`) because its pre-images had been generated
+against a reconstruction of the repository rather than the repository
+itself; the binary diff of the UTF-16 `vautogen.h` and three text
+diffs then did not match the working tree. The direct files were
+correct, and the committed result (the "Patch 0025" commit) is
+byte-identical to the intended final state - verified. From this
+round on, patches are generated from a fresh clone of
+github.com/badrelmers/VxKex at the exact commit the round starts
+from, so the pre-images always match the tree; the apply of this patch
+was itself tested against a pristine checkout of that commit.
+
+Version bumped to **1.2.3.2391** (vautogen.ini and vautogen.h).
+
+7 files changed: `KexDll\stubapi.c`, `KexConPTY\agent.c`,
+`KexConPTY\conptyag.h`, `KexConPTY\vtinput.c`, `KexConPTY\vtoutput.c`,
+`00-Common Headers\vautogen.h`,
+`01-Development Utilities\vautogen\vautogen.ini` (plus this changelog
+and the readme, delivered with this patch).
+
+by badrelmers

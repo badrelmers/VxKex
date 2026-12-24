@@ -67,6 +67,18 @@
 //                                       compares the exact rows a scroll
 //                                       makes equal, and only runs when
 //                                       the grid actually changed.
+//     badrelmers              26-Dec-2026  0026: the row under the console
+//                                       cursor is now repainted on every
+//                                       cycle in which anything changed,
+//                                       unconditionally of what the row
+//                                       comparison says. The active row
+//                                       (the one the shell is echoing the
+//                                       current input line into) is the
+//                                       one row whose timely display is
+//                                       user-visible, so it is never
+//                                       left to the diff. Plus the
+//                                       KEXCONPTY_DIAG per-cycle
+//                                       diagnostic log.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -92,6 +104,14 @@
 #define VT_CLIENTCOUNT_POLL_CYCLES 50
 
 #define VT_MAX_TITLE_CCH 256
+
+//
+// Diagnostics (0026): with KEXCONPTY_DIAG set in the environment, one line
+// per interesting cycle is written to %TEMP%\KexConPTY-diag-<pid>.log.
+//
+
+#define VT_DIAG_LINE_CCH 256
+#define VT_DIAG_CYCLE_MOD 50
 
 //
 // Output byte buffer (grown on demand).
@@ -129,6 +149,192 @@ STATIC WCHAR VtLastTitle[VT_MAX_TITLE_CCH];
 //
 
 STATIC BOOLEAN VtSeenClient;
+
+//
+// Diagnostics state (0026). The file is opened lazily on the first write,
+// and a failure to open it simply turns the diagnostics off.
+//
+
+STATIC BOOLEAN VtDiagEnabled;
+STATIC HANDLE VtDiagFile;
+STATIC SHORT VtDiagLastWindowLeft;
+STATIC SHORT VtDiagLastWindowTop;
+STATIC SHORT VtDiagLastWindowRight;
+STATIC SHORT VtDiagLastWindowBottom;
+STATIC SHORT VtDiagLastBufferWidth;
+STATIC SHORT VtDiagLastBufferHeight;
+
+//
+// Append helpers for the diagnostic line. The agent is built without the
+// CRT, so the line is assembled by hand into a fixed stack buffer.
+//
+
+STATIC PWSTR VtDiAppendString(
+	IN OUT	PWSTR	Position,
+	IN	PCWSTR	End,
+	IN	PCWSTR	Text)
+{
+	while (Position < End && *Text != L'\0') {
+                *Position++ = *Text++;
+	}
+
+	return Position;
+}
+
+STATIC PWSTR VtDiAppendDecimal(
+	IN OUT	PWSTR	Position,
+	IN	PCWSTR	End,
+	IN	ULONG	Value)
+{
+	WCHAR Digits[12];
+	ULONG DigitCount;
+	ULONG Index;
+
+	DigitCount = 0;
+
+	if (Value == 0) {
+		Digits[DigitCount++] = L'0';
+	} else {
+		while (Value != 0 && DigitCount < ARRAYSIZE(Digits)) {
+			Digits[DigitCount++] = (WCHAR) (L'0' + Value % 10);
+			Value /= 10;
+		}
+	}
+
+	for (Index = 0; Index < DigitCount && Position < End; ++Index) {
+                *Position++ = Digits[DigitCount - Index - 1];
+	}
+
+	return Position;
+}
+
+STATIC PWSTR VtDiAppendSignedDecimal(
+	IN OUT	PWSTR	Position,
+	IN	PCWSTR	End,
+	IN	LONG	Value)
+{
+	if (Position < End && Value < 0) {
+                *Position++ = L'-';
+		Value = -Value;
+	}
+
+	return VtDiAppendDecimal(Position, End, (ULONG) Value);
+}
+
+STATIC BOOLEAN VtDiagOpen(
+	VOID)
+{
+	WCHAR TempDirectory[MAX_PATH];
+	WCHAR Path[MAX_PATH + 64];
+	PWSTR Position;
+	PCWSTR End;
+	DWORD TempDirectoryCch;
+	DWORD BytesWritten;
+	CONST USHORT ByteOrderMark = 0xFEFF;
+
+	TempDirectoryCch = GetTempPathW(ARRAYSIZE(TempDirectory), TempDirectory);
+
+	if (TempDirectoryCch == 0 || TempDirectoryCch >= ARRAYSIZE(TempDirectory)) {
+		return FALSE;
+	}
+
+	Position = Path;
+	End = Path + ARRAYSIZE(Path) - 1;
+
+	Position = VtDiAppendString(Position, End, TempDirectory);
+	Position = VtDiAppendString(Position, End, L"KexConPTY-diag-");
+	Position = VtDiAppendDecimal(Position, End, GetCurrentProcessId());
+	Position = VtDiAppendString(Position, End, L".log");
+        *Position = L'\0';
+
+	VtDiagFile = CreateFileW(
+		Path,
+		GENERIC_WRITE,
+		FILE_SHARE_READ,
+		NULL,
+		CREATE_ALWAYS,
+		FILE_ATTRIBUTE_NORMAL,
+		NULL);
+
+	if (VtDiagFile == INVALID_HANDLE_VALUE) {
+		VtDiagFile = NULL;
+		return FALSE;
+	}
+
+	WriteFile(VtDiagFile, &ByteOrderMark, sizeof(ByteOrderMark), &BytesWritten, NULL);
+	return TRUE;
+}
+
+//
+// Write one diagnostic line. The console geometry, the grid the renderer is
+// using, the VT bytes emitted this cycle, and the input counters make it
+// possible to see, after the fact, exactly what the agent saw and what it
+// sent while a glitch was happening.
+//
+
+STATIC VOID VtDiagWriteLine(
+	IN	PCONSOLE_SCREEN_BUFFER_INFO	Info,
+	IN	ULONG	Cycle,
+	IN	ULONG	OutputBytes)
+{
+	WCHAR Line[VT_DIAG_LINE_CCH];
+	PWSTR Position;
+	PCWSTR End;
+	DWORD BytesWritten;
+
+	if (!VtDiagEnabled) {
+		return;
+	}
+
+	if (VtDiagFile == NULL && !VtDiagOpen()) {
+		VtDiagEnabled = FALSE;
+		return;
+	}
+
+	Position = Line;
+	End = Line + ARRAYSIZE(Line) - 3;	// reserve room for \r\n and the terminator
+
+	Position = VtDiAppendString(Position, End, L"cycle=");
+	Position = VtDiAppendDecimal(Position, End, Cycle);
+	Position = VtDiAppendString(Position, End, L" buffer=");
+	Position = VtDiAppendDecimal(Position, End, (ULONG) (USHORT) Info->dwSize.X);
+        *Position++ = L'x';
+	Position = VtDiAppendDecimal(Position, End, (ULONG) (USHORT) Info->dwSize.Y);
+	Position = VtDiAppendString(Position, End, L" window=(");
+	Position = VtDiAppendSignedDecimal(Position, End, Info->srWindow.Left);
+        *Position++ = L',';
+	Position = VtDiAppendSignedDecimal(Position, End, Info->srWindow.Top);
+        *Position++ = L',';
+	Position = VtDiAppendSignedDecimal(Position, End, Info->srWindow.Right);
+        *Position++ = L',';
+	Position = VtDiAppendSignedDecimal(Position, End, Info->srWindow.Bottom);
+	Position = VtDiAppendString(Position, End, L") cursor=(");
+	Position = VtDiAppendSignedDecimal(Position, End, Info->dwCursorPosition.X);
+        *Position++ = L',';
+	Position = VtDiAppendSignedDecimal(Position, End, Info->dwCursorPosition.Y);
+	Position = VtDiAppendString(Position, End, L") grid=");
+	Position = VtDiAppendDecimal(Position, End, (ULONG) (USHORT) VtWidth);
+        *Position++ = L'x';
+	Position = VtDiAppendDecimal(Position, End, (ULONG) (USHORT) VtHeight);
+	Position = VtDiAppendString(Position, End, L" out=");
+	Position = VtDiAppendDecimal(Position, End, OutputBytes);
+	Position = VtDiAppendString(Position, End, L" in=");
+	Position = VtDiAppendDecimal(Position, End, ConPtyDiagInputBytes);
+	Position = VtDiAppendString(Position, End, L" ctrc=");
+	Position = VtDiAppendDecimal(Position, End, ConPtyDiagCtrlCCount);
+	Position = VtDiAppendString(Position, End, L" events=");
+	Position = VtDiAppendDecimal(Position, End, ConPtyDiagEventsInjected);
+        *Position++ = L'\r';
+        *Position++ = L'\n';
+        *Position = L'\0';
+
+	WriteFile(
+		VtDiagFile,
+		Line,
+		(DWORD) ((Position - Line) * sizeof(WCHAR)),
+		&BytesWritten,
+		NULL);
+}
 
 #define VT_OUT_ENSURE(BytesNeeded) \
         if (VtOutEnsure((BytesNeeded)) == FALSE) { return; }
@@ -481,7 +687,7 @@ STATIC BOOLEAN VtGridsEqual(
 }
 
 STATIC VOID VtDetectAndEmitScroll(
-        VOID)
+	OUT	PBOOLEAN	GridChanged)
 {
         ULONG Shift;
         ULONG MaximumShift;
@@ -490,7 +696,9 @@ STATIC VOID VtDetectAndEmitScroll(
         ULONG Column;
         BOOLEAN Scrolled;
 
-        if (VtGridsEqual()) {
+        *GridChanged = !VtGridsEqual();
+
+	if (!*GridChanged) {
                 return;
         }
 
@@ -717,6 +925,8 @@ STATIC VOID VtRenderCycle(
         SMALL_RECT ReadRegion;
         BOOLEAN AllBlank;
         BOOLEAN HadContent;
+	BOOLEAN GridChanged;
+	ULONG CursorRow;
         ULONG Row;
 
         //
@@ -754,7 +964,33 @@ STATIC VOID VtRenderCycle(
         // do after the resize handling in the main loop).
         //
 
-        VtDetectAndEmitScroll();
+	VtDetectAndEmitScroll(&GridChanged);
+
+        //
+        // The console cursor's row, relative to the top of the visible window
+        // and clamped to the grid. When anything at all changed this cycle,
+        // this row is repainted unconditionally (0026): it is the row the
+        // shell is echoing the current input line into, the one row whose
+        // timely display is user-visible, so it is never left to the row
+        // comparison. A missed repaint of this row is exactly the "I typed a
+        // line and did not see it until I pressed Enter again" symptom.
+        //
+
+	{
+		LONG SignedCursorRow;
+
+		SignedCursorRow = (LONG) Info->dwCursorPosition.Y - (LONG) Info->srWindow.Top;
+
+		if (SignedCursorRow < 0) {
+			SignedCursorRow = 0;
+		}
+
+		if (SignedCursorRow >= (LONG) (ULONG) VtHeight) {
+			SignedCursorRow = (LONG) VtHeight - 1;
+		}
+
+		CursorRow = (ULONG) SignedCursorRow;
+	}
 
         //
         // Repaint changed rows.
@@ -787,7 +1023,9 @@ STATIC VOID VtRenderCycle(
                         }
                 }
 
-                if (VtRowDirty[Row] || !VtRowsEqual(CurRow, PrevRow)) {
+		if (VtRowDirty[Row] || !VtRowsEqual(CurRow, PrevRow) ||
+			(GridChanged && Row == CursorRow)) {
+
                         VtEmitRow(Row);
                 }
         }
@@ -829,6 +1067,21 @@ DWORD WINAPI ConPtyOutputThread(
         ZeroMemory(&Info, sizeof(Info));
 
         //
+        // Diagnostics are enabled by the presence of the KEXCONPTY_DIAG
+        // environment variable (any value; set it to 1).
+        //
+
+	{
+		WCHAR Scratch[4];
+
+		VtDiagEnabled = (GetEnvironmentVariableW(
+			L"KEXCONPTY_DIAG",
+			Scratch,
+			ARRAYSIZE(Scratch)) != 0 ||
+			GetLastError() == ERROR_MORE_DATA);
+	}
+
+        //
         // Wait for the initial grid allocation to succeed.
         //
 
@@ -853,6 +1106,7 @@ DWORD WINAPI ConPtyOutputThread(
         while (TRUE) {
                 SHORT WindowWidth;
                 SHORT WindowHeight;
+		ULONG OutputBytes;
 
                 Sleep(VT_OUTPUT_POLL_MS);
 
@@ -979,10 +1233,38 @@ DWORD WINAPI ConPtyOutputThread(
                 // Flush the output buffer.
                 //
 
+		OutputBytes = VtOutUsed;
+
                 if (VtOutUsed != 0) {
                         ConPtyWriteOutput(VtOut, VtOutUsed);
                         VtOutUsed = 0;
                 }
+
+                //
+                // Diagnostics: one line per geometry change (the console
+                // geometry the renderer sees) and one summary line every
+                // ~500 ms otherwise.
+                //
+
+		if (VtDiagEnabled) {
+			if (Info.srWindow.Left != VtDiagLastWindowLeft ||
+				Info.srWindow.Top != VtDiagLastWindowTop ||
+				Info.srWindow.Right != VtDiagLastWindowRight ||
+				Info.srWindow.Bottom != VtDiagLastWindowBottom ||
+				Info.dwSize.X != VtDiagLastBufferWidth ||
+				Info.dwSize.Y != VtDiagLastBufferHeight ||
+				Cycle % VT_DIAG_CYCLE_MOD == 0) {
+
+				VtDiagWriteLine(&Info, Cycle, OutputBytes);
+
+				VtDiagLastWindowLeft = Info.srWindow.Left;
+				VtDiagLastWindowTop = Info.srWindow.Top;
+				VtDiagLastWindowRight = Info.srWindow.Right;
+				VtDiagLastWindowBottom = Info.srWindow.Bottom;
+				VtDiagLastBufferWidth = Info.dwSize.X;
+				VtDiagLastBufferHeight = Info.dwSize.Y;
+			}
+		}
 
                 ++Cycle;
         }
