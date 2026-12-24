@@ -34,11 +34,54 @@
 // Revision History:
 //
 //     badrelmers              21-Dec-2026  Initial creation.
+//     badrelmers              25-Dec-2026  0025: serve a real
+//                                       InitializeCriticalSectionEx
+//                                       implementation for the
+//                                       api-ms-win-core-synch-l1-2-0
+//                                       apiset file (left behind in
+//                                       system32 by the Visual C++
+//                                       redistributables) and for kxbase
+//                                       module handles; rscode resolves
+//                                       the export dynamically from
+//                                       both.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
 #include "buildcfg.h"
 #include "kexdllp.h"
+
+//
+// InitializeCriticalSectionEx (api-ms-win-core-synch-l1-2-0.dll, Windows 8+).
+// The Visual C++ 2013 and later redistributables drop a copy of this apiset
+// stub file into the Windows 7 system32 directory, and its
+// InitializeCriticalSectionEx forwarder resolves against the Windows 8 DLL
+// set, which does not carry the export on Windows 7. Applications which
+// load the apiset file directly and then resolve the export by name (rscode
+// and other Rust programs) fail exactly here. Unlike the other entries in
+// this table, the served function is a real implementation rather than a
+// failure stub: the caller needs a working critical section, and
+// RtlInitializeCriticalSectionAndSpinCount performs the identical
+// initialization (the Windows 8 Flags parameter - debug-info suppression
+// and dynamic spin - has no observable effect on a Windows 7 critical
+// section, so it is accepted and ignored).
+//
+// The same stub is served for lookups on a KxBase module handle (KxBase
+// itself has exported the function since 0025, and the synch apiset is
+// redirected to KxBase on every resolution path which goes through the
+// rewrite subsystem).
+//
+
+STATIC BOOLEAN WINAPI StubInitializeCriticalSectionEx(
+        IN      PVOID   CriticalSection,
+        IN      ULONG   SpinCount OPTIONAL,
+        IN      ULONG   Flags OPTIONAL)
+{
+        UNREFERENCED_PARAMETER(Flags);
+
+        return NT_SUCCESS(RtlInitializeCriticalSectionAndSpinCount(
+                (PRTL_CRITICAL_SECTION) CriticalSection,
+                SpinCount));
+}
 
 //
 // D3DKMTCheckExclusiveOwnership (gdi32.dll, Windows 8+). Per the display
@@ -50,7 +93,7 @@
 
 STATIC BOOLEAN WINAPI StubD3DKMTCheckExclusiveOwnership(VOID)
 {
-	return FALSE;
+        return FALSE;
 }
 
 //
@@ -61,10 +104,10 @@ STATIC BOOLEAN WINAPI StubD3DKMTCheckExclusiveOwnership(VOID)
 //
 
 STATIC NTSTATUS WINAPI StubD3DKMTChangeSurfacePointer(
-	IN	PCVOID	SurfacePointerData)
+        IN      PCVOID  SurfacePointerData)
 {
-	UNREFERENCED_PARAMETER(SurfacePointerData);
-	return STATUS_NOT_IMPLEMENTED;
+        UNREFERENCED_PARAMETER(SurfacePointerData);
+        return STATUS_NOT_IMPLEMENTED;
 }
 
 //
@@ -75,24 +118,26 @@ STATIC NTSTATUS WINAPI StubD3DKMTChangeSurfacePointer(
 //
 
 STATIC HRESULT WINAPI StubDwmIsNonClientRenderingEnabled(
-	IN	HWND	Window,
-	OUT	PBOOL	Enabled)
+        IN      HWND    Window,
+        OUT     PBOOL   Enabled)
 {
-	UNREFERENCED_PARAMETER(Window);
-	UNREFERENCED_PARAMETER(Enabled);
-	return E_NOTIMPL;
+        UNREFERENCED_PARAMETER(Window);
+        UNREFERENCED_PARAMETER(Enabled);
+        return E_NOTIMPL;
 }
 
 typedef struct _W8_EXPORT_STUB {
-	PCWSTR	BaseDllName;	// base name of the DLL searched for the export
-	PCSTR	ProcedureName;	// export name requested by the caller
-	PVOID	StubAddress;	// the stub served in place of the export
+        PCWSTR  BaseDllName;    // base name of the DLL searched for the export
+        PCSTR   ProcedureName;  // export name requested by the caller
+        PVOID   StubAddress;    // the stub served in place of the export
 } W8_EXPORT_STUB, *PW8_EXPORT_STUB;
 
 STATIC CONST W8_EXPORT_STUB W8ExportStubs[] = {
-	{ L"gdi32.dll",		"D3DKMTChangeSurfacePointer",		StubD3DKMTChangeSurfacePointer },
-	{ L"gdi32.dll",		"D3DKMTCheckExclusiveOwnerShip",	StubD3DKMTCheckExclusiveOwnership },
-	{ L"dwmapi.dll",	"DwmIsNonClientRenderingEnabled",	StubDwmIsNonClientRenderingEnabled },
+        { L"gdi32.dll",         "D3DKMTChangeSurfacePointer",           StubD3DKMTChangeSurfacePointer },
+        { L"gdi32.dll",         "D3DKMTCheckExclusiveOwnerShip",        StubD3DKMTCheckExclusiveOwnership },
+        { L"dwmapi.dll",        "DwmIsNonClientRenderingEnabled",       StubDwmIsNonClientRenderingEnabled },
+        { L"api-ms-win-core-synch-l1-2-0.dll", "InitializeCriticalSectionEx", StubInitializeCriticalSectionEx },
+        { L"kxbase.dll",                        "InitializeCriticalSectionEx", StubInitializeCriticalSectionEx },
 };
 
 //
@@ -103,50 +148,50 @@ STATIC CONST W8_EXPORT_STUB W8ExportStubs[] = {
 //
 
 NTSTATUS KexLdrTryServeW8ExportStub(
-	IN	PCUNICODE_STRING	BaseDllName,
-	IN	PCANSI_STRING		ProcedureName OPTIONAL,
-	IN	PPVOID			ProcedureAddress)
+        IN      PCUNICODE_STRING        BaseDllName,
+        IN      PCANSI_STRING           ProcedureName OPTIONAL,
+        IN      PPVOID                  ProcedureAddress)
 {
-	ULONG Index;
+        ULONG Index;
 
-	ASSERT (BaseDllName != NULL);
-	ASSERT (ProcedureAddress != NULL);
+        ASSERT (BaseDllName != NULL);
+        ASSERT (ProcedureAddress != NULL);
 
-	if (!ARGUMENT_PRESENT(ProcedureName)) {
-		return STATUS_PROCEDURE_NOT_FOUND;
-	}
+        if (!ARGUMENT_PRESENT(ProcedureName)) {
+                return STATUS_PROCEDURE_NOT_FOUND;
+        }
 
-	if (ProcedureName->Buffer == NULL) {
-		return STATUS_PROCEDURE_NOT_FOUND;
-	}
+        if (ProcedureName->Buffer == NULL) {
+                return STATUS_PROCEDURE_NOT_FOUND;
+        }
 
-	for (Index = 0; Index < ARRAYSIZE(W8ExportStubs); ++Index) {
-		UNICODE_STRING StubDllName;
+        for (Index = 0; Index < ARRAYSIZE(W8ExportStubs); ++Index) {
+                UNICODE_STRING StubDllName;
 
-		// The string comes from a table at runtime, not from a literal, so
-		// RtlInitConstantUnicodeString (for literals only) must not be used
-		// here. RtlInitUnicodeString accepts a PCWSTR and works at runtime.
-		RtlInitUnicodeString(&StubDllName, W8ExportStubs[Index].BaseDllName);
+                // The string comes from a table at runtime, not from a literal, so
+                // RtlInitConstantUnicodeString (for literals only) must not be used
+                // here. RtlInitUnicodeString accepts a PCWSTR and works at runtime.
+                RtlInitUnicodeString(&StubDllName, W8ExportStubs[Index].BaseDllName);
 
-		if (!RtlEqualUnicodeString(BaseDllName, &StubDllName, TRUE)) {
-			continue;
-		}
+                if (!RtlEqualUnicodeString(BaseDllName, &StubDllName, TRUE)) {
+                        continue;
+                }
 
-		if (!StringEqualA(ProcedureName->Buffer, W8ExportStubs[Index].ProcedureName)) {
-			continue;
-		}
+                if (!StringEqualA(ProcedureName->Buffer, W8ExportStubs[Index].ProcedureName)) {
+                        continue;
+                }
 
-		*ProcedureAddress = W8ExportStubs[Index].StubAddress;
+                *ProcedureAddress = W8ExportStubs[Index].StubAddress;
 
-		KexLogInformationEvent(
-			L"Served a stub for the Windows 8+ export \"%hs\" which does not "
-			L"exist in %wZ on this operating system. The stub returns a "
-			L"benign failure so the caller keeps its fallback path.",
-			W8ExportStubs[Index].ProcedureName,
-			BaseDllName);
+                KexLogInformationEvent(
+                        L"Served a stub for the Windows 8+ export \"%hs\" which does not "
+                        L"exist in %wZ on this operating system. The stub returns a "
+                        L"benign failure so the caller keeps its fallback path.",
+                        W8ExportStubs[Index].ProcedureName,
+                        BaseDllName);
 
-		return STATUS_SUCCESS;
-	}
+                return STATUS_SUCCESS;
+        }
 
-	return STATUS_PROCEDURE_NOT_FOUND;
+        return STATUS_PROCEDURE_NOT_FOUND;
 }

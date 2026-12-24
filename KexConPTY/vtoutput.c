@@ -31,7 +31,7 @@
 //
 // Author:
 //
-//     vxiiduu (12-Dec-2026)
+//     badrelmers (12-Dec-2026)
 //
 // Environment:
 //
@@ -39,7 +39,7 @@
 //
 // Revision History:
 //
-//     vxiiduu              12-Dec-2026  Initial creation.
+//     badrelmers              12-Dec-2026  Initial creation.
 //     badrelmers              24-Dec-2026  0024: the shift comparison
 //                                       ran past the end of the grid for
 //                                       every shift above one row, so
@@ -48,6 +48,25 @@
 //                                       as linefeeds on the bottom row,
 //                                       which every terminal emulator
 //                                       turns into scrollback.
+//     badrelmers              25-Dec-2026  0025: the row pairs were
+//                                       compared in the wrong direction
+//                                       (the new row Row+Shift against
+//                                       the old row Row, instead of the
+//                                       new row Row against the old row
+//                                       Row+Shift), so real scrolls were
+//                                       detected only on screens whose
+//                                       old content repeated with period
+//                                       2*Shift: text screens never
+//                                       matched (the terminal got full
+//                                       repaints and the scrollback never
+//                                       grew), while blank screens
+//                                       matched every shift and pushed
+//                                       one blank scroll line into the
+//                                       terminal's scrollback on every
+//                                       10 ms poll. The detection now
+//                                       compares the exact rows a scroll
+//                                       makes equal, and only runs when
+//                                       the grid actually changed.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -112,63 +131,63 @@ STATIC WCHAR VtLastTitle[VT_MAX_TITLE_CCH];
 STATIC BOOLEAN VtSeenClient;
 
 #define VT_OUT_ENSURE(BytesNeeded) \
-	if (VtOutEnsure((BytesNeeded)) == FALSE) { return; }
+        if (VtOutEnsure((BytesNeeded)) == FALSE) { return; }
 
 STATIC BOOLEAN VtOutEnsure(
-	IN	ULONG	BytesNeeded)
+        IN      ULONG   BytesNeeded)
 {
-	ULONG NewCb;
-	PBYTE NewBuffer;
+        ULONG NewCb;
+        PBYTE NewBuffer;
 
-	if (VtOutUsed + BytesNeeded <= VtOutCb) {
-		return TRUE;
-	}
+        if (VtOutUsed + BytesNeeded <= VtOutCb) {
+                return TRUE;
+        }
 
-	NewCb = VtOutCb ? VtOutCb : VT_OUTPUT_INITIAL_CB;
+        NewCb = VtOutCb ? VtOutCb : VT_OUTPUT_INITIAL_CB;
 
-	while (NewCb < VtOutUsed + BytesNeeded) {
-		NewCb *= 2;
-	}
+        while (NewCb < VtOutUsed + BytesNeeded) {
+                NewCb *= 2;
+        }
 
-	NewBuffer = (PBYTE) HeapAlloc(
-		GetProcessHeap(),
-		HEAP_ZERO_MEMORY,
-		NewCb);
+        NewBuffer = (PBYTE) HeapAlloc(
+                GetProcessHeap(),
+                HEAP_ZERO_MEMORY,
+                NewCb);
 
-	if (NewBuffer == NULL) {
-		return FALSE;
-	}
+        if (NewBuffer == NULL) {
+                return FALSE;
+        }
 
-	if (VtOut != NULL) {
-		CopyMemory(NewBuffer, VtOut, VtOutUsed);
-		HeapFree(GetProcessHeap(), 0, VtOut);
-	}
+        if (VtOut != NULL) {
+                CopyMemory(NewBuffer, VtOut, VtOutUsed);
+                HeapFree(GetProcessHeap(), 0, VtOut);
+        }
 
-	VtOut = NewBuffer;
-	VtOutCb = NewCb;
-	return TRUE;
+        VtOut = NewBuffer;
+        VtOutCb = NewCb;
+        return TRUE;
 }
 
 STATIC VOID VtOutByte(
-	IN	BYTE	Value)
+        IN      BYTE    Value)
 {
-	if (!VtOutEnsure(1)) {
-		return;
-	}
+        if (!VtOutEnsure(1)) {
+                return;
+        }
 
-	VtOut[VtOutUsed++] = Value;
+        VtOut[VtOutUsed++] = Value;
 }
 
 STATIC VOID VtOutRaw(
-	IN	CONST BYTE *	Text,
-	IN	ULONG		TextCb)
+        IN      CONST BYTE *    Text,
+        IN      ULONG           TextCb)
 {
-	if (!VtOutEnsure(TextCb)) {
-		return;
-	}
+        if (!VtOutEnsure(TextCb)) {
+                return;
+        }
 
-	CopyMemory(VtOut + VtOutUsed, Text, TextCb);
-	VtOutUsed += TextCb;
+        CopyMemory(VtOut + VtOutUsed, Text, TextCb);
+        VtOutUsed += TextCb;
 }
 
 //
@@ -176,30 +195,30 @@ STATIC VOID VtOutRaw(
 //
 
 STATIC VOID VtOutDecimal(
-	IN	ULONG	Value)
+        IN      ULONG   Value)
 {
-	WCHAR Digits[12];
-	ULONG DigitCount;
-	ULONG Index;
+        WCHAR Digits[12];
+        ULONG DigitCount;
+        ULONG Index;
 
-	if (!VtOutEnsure(12)) {
-		return;
-	}
+        if (!VtOutEnsure(12)) {
+                return;
+        }
 
-	DigitCount = 0;
+        DigitCount = 0;
 
-	if (Value == 0) {
-		Digits[DigitCount++] = L'0';
-	} else {
-		while (Value != 0 && DigitCount < ARRAYSIZE(Digits)) {
-			Digits[DigitCount++] = (WCHAR) (L'0' + (Value % 10));
-			Value /= 10;
-		}
-	}
+        if (Value == 0) {
+                Digits[DigitCount++] = L'0';
+        } else {
+                while (Value != 0 && DigitCount < ARRAYSIZE(Digits)) {
+                        Digits[DigitCount++] = (WCHAR) (L'0' + (Value % 10));
+                        Value /= 10;
+                }
+        }
 
-	for (Index = 0; Index < DigitCount; ++Index) {
-		VtOutByte((BYTE) Digits[DigitCount - Index - 1]);
-	}
+        for (Index = 0; Index < DigitCount; ++Index) {
+                VtOutByte((BYTE) Digits[DigitCount - Index - 1]);
+        }
 }
 
 //
@@ -209,82 +228,82 @@ STATIC VOID VtOutDecimal(
 //
 
 STATIC VOID VtOutSgr(
-	IN	WORD	Attributes)
+        IN      WORD    Attributes)
 {
-	ULONG Foreground;
-	ULONG Background;
-	ULONG BrightForeground;
-	ULONG BrightBackground;
+        ULONG Foreground;
+        ULONG Background;
+        ULONG BrightForeground;
+        ULONG BrightBackground;
 
-	if (!VtOutEnsure(16)) {
-		return;
-	}
+        if (!VtOutEnsure(16)) {
+                return;
+        }
 
-	Foreground = 0;
-	Background = 0;
+        Foreground = 0;
+        Background = 0;
 
-	if (Attributes & FOREGROUND_BLUE) {
-		Foreground |= 1;
-	}
+        if (Attributes & FOREGROUND_BLUE) {
+                Foreground |= 1;
+        }
 
-	if (Attributes & FOREGROUND_GREEN) {
-		Foreground |= 2;
-	}
+        if (Attributes & FOREGROUND_GREEN) {
+                Foreground |= 2;
+        }
 
-	if (Attributes & FOREGROUND_RED) {
-		Foreground |= 4;
-	}
+        if (Attributes & FOREGROUND_RED) {
+                Foreground |= 4;
+        }
 
-	if (Attributes & BACKGROUND_BLUE) {
-		Background |= 1;
-	}
+        if (Attributes & BACKGROUND_BLUE) {
+                Background |= 1;
+        }
 
-	if (Attributes & BACKGROUND_GREEN) {
-		Background |= 2;
-	}
+        if (Attributes & BACKGROUND_GREEN) {
+                Background |= 2;
+        }
 
-	if (Attributes & BACKGROUND_RED) {
-		Background |= 4;
-	}
+        if (Attributes & BACKGROUND_RED) {
+                Background |= 4;
+        }
 
-	BrightForeground = (Attributes & FOREGROUND_INTENSITY) != 0;
-	BrightBackground = (Attributes & BACKGROUND_INTENSITY) != 0;
+        BrightForeground = (Attributes & FOREGROUND_INTENSITY) != 0;
+        BrightBackground = (Attributes & BACKGROUND_INTENSITY) != 0;
 
-	if (Attributes & COMMON_LVB_REVERSE_VIDEO) {
-		ULONG Swap;
+        if (Attributes & COMMON_LVB_REVERSE_VIDEO) {
+                ULONG Swap;
 
-		Swap = Foreground;
-		Foreground = Background;
-		Background = Swap;
+                Swap = Foreground;
+                Foreground = Background;
+                Background = Swap;
 
-		Swap = BrightForeground;
-		BrightForeground = BrightBackground;
-		BrightBackground = (ULONG) Swap;
-	}
+                Swap = BrightForeground;
+                BrightForeground = BrightBackground;
+                BrightBackground = (ULONG) Swap;
+        }
 
-	VtOutRaw((CONST BYTE *) "\x1b[0", 3);
+        VtOutRaw((CONST BYTE *) "\x1b[0", 3);
 
-	if (Foreground < 8 && !BrightForeground) {
-		VtOutByte(';');
-		VtOutDecimal(30 + Foreground);
-	} else if (BrightForeground) {
-		VtOutByte(';');
-		VtOutDecimal(90 + Foreground);
-	}
+        if (Foreground < 8 && !BrightForeground) {
+                VtOutByte(';');
+                VtOutDecimal(30 + Foreground);
+        } else if (BrightForeground) {
+                VtOutByte(';');
+                VtOutDecimal(90 + Foreground);
+        }
 
-	if (Background < 8 && !BrightBackground) {
-		VtOutByte(';');
-		VtOutDecimal(40 + Background);
-	} else if (BrightBackground) {
-		VtOutByte(';');
-		VtOutDecimal(100 + Background);
-	}
+        if (Background < 8 && !BrightBackground) {
+                VtOutByte(';');
+                VtOutDecimal(40 + Background);
+        } else if (BrightBackground) {
+                VtOutByte(';');
+                VtOutDecimal(100 + Background);
+        }
 
-	if (Attributes & COMMON_LVB_UNDERSCORE) {
-		VtOutRaw((CONST BYTE *) ";4", 2);
-	}
+        if (Attributes & COMMON_LVB_UNDERSCORE) {
+                VtOutRaw((CONST BYTE *) ";4", 2);
+        }
 
-	VtOutByte('m');
+        VtOutByte('m');
 }
 
 //
@@ -292,14 +311,14 @@ STATIC VOID VtOutSgr(
 //
 
 STATIC VOID VtOutCup(
-	IN	ULONG	Row,
-	IN	ULONG	Column)
+        IN      ULONG   Row,
+        IN      ULONG   Column)
 {
-	VtOutRaw((CONST BYTE *) "\x1b[", 2);
-	VtOutDecimal(Row);
-	VtOutByte(';');
-	VtOutDecimal(Column);
-	VtOutByte('H');
+        VtOutRaw((CONST BYTE *) "\x1b[", 2);
+        VtOutDecimal(Row);
+        VtOutByte(';');
+        VtOutDecimal(Column);
+        VtOutByte('H');
 }
 
 //
@@ -307,41 +326,41 @@ STATIC VOID VtOutCup(
 //
 
 STATIC VOID VtOutUtf8Char(
-	IN	WCHAR	Character)
+        IN      WCHAR   Character)
 {
-	if (!VtOutEnsure(4)) {
-		return;
-	}
+        if (!VtOutEnsure(4)) {
+                return;
+        }
 
-	if (Character < 0x80) {
-		VtOutByte((BYTE) Character);
-	} else if (Character < 0x800) {
-		VtOutByte((BYTE) (0xC0 | (Character >> 6)));
-		VtOutByte((BYTE) (0x80 | (Character & 0x3F)));
-	} else {
-		VtOutByte((BYTE) (0xE0 | (Character >> 12)));
-		VtOutByte((BYTE) (0x80 | ((Character >> 6) & 0x3F)));
-		VtOutByte((BYTE) (0x80 | (Character & 0x3F)));
-	}
+        if (Character < 0x80) {
+                VtOutByte((BYTE) Character);
+        } else if (Character < 0x800) {
+                VtOutByte((BYTE) (0xC0 | (Character >> 6)));
+                VtOutByte((BYTE) (0x80 | (Character & 0x3F)));
+        } else {
+                VtOutByte((BYTE) (0xE0 | (Character >> 12)));
+                VtOutByte((BYTE) (0x80 | ((Character >> 6) & 0x3F)));
+                VtOutByte((BYTE) (0x80 | (Character & 0x3F)));
+        }
 }
 
 STATIC VOID VtOutUtf8SurrogatePair(
-	IN	WCHAR	HighSurrogate,
-	IN	WCHAR	LowSurrogate)
+        IN      WCHAR   HighSurrogate,
+        IN      WCHAR   LowSurrogate)
 {
-	ULONG CodePoint;
+        ULONG CodePoint;
 
-	if (!VtOutEnsure(4)) {
-		return;
-	}
+        if (!VtOutEnsure(4)) {
+                return;
+        }
 
-	CodePoint = 0x10000 + (((ULONG) HighSurrogate & 0x3FF) << 10) +
-		((ULONG) LowSurrogate & 0x3FF);
+        CodePoint = 0x10000 + (((ULONG) HighSurrogate & 0x3FF) << 10) +
+                ((ULONG) LowSurrogate & 0x3FF);
 
-	VtOutByte((BYTE) (0xF0 | (CodePoint >> 18)));
-	VtOutByte((BYTE) (0x80 | ((CodePoint >> 12) & 0x3F)));
-	VtOutByte((BYTE) (0x80 | ((CodePoint >> 6) & 0x3F)));
-	VtOutByte((BYTE) (0x80 | (CodePoint & 0x3F)));
+        VtOutByte((BYTE) (0xF0 | (CodePoint >> 18)));
+        VtOutByte((BYTE) (0x80 | ((CodePoint >> 12) & 0x3F)));
+        VtOutByte((BYTE) (0x80 | ((CodePoint >> 6) & 0x3F)));
+        VtOutByte((BYTE) (0x80 | (CodePoint & 0x3F)));
 }
 
 //
@@ -350,42 +369,42 @@ STATIC VOID VtOutUtf8SurrogatePair(
 //
 
 STATIC BOOLEAN VtAllocateGrids(
-	IN	SHORT	Width,
-	IN	SHORT	Height)
+        IN      SHORT   Width,
+        IN      SHORT   Height)
 {
-	ULONG CellCount;
+        ULONG CellCount;
 
-	CellCount = (ULONG) Width * (ULONG) Height;
+        CellCount = (ULONG) Width * (ULONG) Height;
 
-	if (VtCur != NULL) {
-		HeapFree(GetProcessHeap(), 0, VtCur);
-		HeapFree(GetProcessHeap(), 0, VtPrev);
-		HeapFree(GetProcessHeap(), 0, VtRowDirty);
-	}
+        if (VtCur != NULL) {
+                HeapFree(GetProcessHeap(), 0, VtCur);
+                HeapFree(GetProcessHeap(), 0, VtPrev);
+                HeapFree(GetProcessHeap(), 0, VtRowDirty);
+        }
 
-	VtCur = (PCHAR_INFO) HeapAlloc(
-		GetProcessHeap(),
-		HEAP_ZERO_MEMORY,
-		CellCount * sizeof(CHAR_INFO));
+        VtCur = (PCHAR_INFO) HeapAlloc(
+                GetProcessHeap(),
+                HEAP_ZERO_MEMORY,
+                CellCount * sizeof(CHAR_INFO));
 
-	VtPrev = (PCHAR_INFO) HeapAlloc(
-		GetProcessHeap(),
-		HEAP_ZERO_MEMORY,
-		CellCount * sizeof(CHAR_INFO));
+        VtPrev = (PCHAR_INFO) HeapAlloc(
+                GetProcessHeap(),
+                HEAP_ZERO_MEMORY,
+                CellCount * sizeof(CHAR_INFO));
 
-	VtRowDirty = (PBOOLEAN) HeapAlloc(
-		GetProcessHeap(),
-		HEAP_ZERO_MEMORY,
-		Height * sizeof(BOOLEAN));
+        VtRowDirty = (PBOOLEAN) HeapAlloc(
+                GetProcessHeap(),
+                HEAP_ZERO_MEMORY,
+                Height * sizeof(BOOLEAN));
 
-	if (VtCur == NULL || VtPrev == NULL || VtRowDirty == NULL) {
-		return FALSE;
-	}
+        if (VtCur == NULL || VtPrev == NULL || VtRowDirty == NULL) {
+                return FALSE;
+        }
 
-	VtWidth = Width;
-	VtHeight = Height;
+        VtWidth = Width;
+        VtHeight = Height;
 
-	return TRUE;
+        return TRUE;
 }
 
 //
@@ -393,13 +412,13 @@ STATIC BOOLEAN VtAllocateGrids(
 //
 
 STATIC VOID VtDirtyAllRows(
-	VOID)
+        VOID)
 {
-	ULONG Index;
+        ULONG Index;
 
-	for (Index = 0; Index < (ULONG) VtHeight; ++Index) {
-		VtRowDirty[Index] = TRUE;
-	}
+        for (Index = 0; Index < (ULONG) VtHeight; ++Index) {
+                VtRowDirty[Index] = TRUE;
+        }
 }
 
 //
@@ -407,19 +426,19 @@ STATIC VOID VtDirtyAllRows(
 //
 
 STATIC BOOLEAN VtRowsEqual(
-	IN	PCHAR_INFO	Row1,
-	IN	PCHAR_INFO	Row2)
+        IN      PCHAR_INFO      Row1,
+        IN      PCHAR_INFO      Row2)
 {
-	ULONG Column;
+        ULONG Column;
 
-	for (Column = 0; Column < (ULONG) VtWidth; ++Column) {
-		if (Row1[Column].Char.UnicodeChar != Row2[Column].Char.UnicodeChar ||
-			Row1[Column].Attributes != Row2[Column].Attributes) {
-			return FALSE;
-		}
-	}
+        for (Column = 0; Column < (ULONG) VtWidth; ++Column) {
+                if (Row1[Column].Char.UnicodeChar != Row2[Column].Char.UnicodeChar ||
+                        Row1[Column].Attributes != Row2[Column].Attributes) {
+                        return FALSE;
+                }
+        }
 
-	return TRUE;
+        return TRUE;
 }
 
 //
@@ -431,95 +450,133 @@ STATIC BOOLEAN VtRowsEqual(
 // emulators apply to the scroll region without growing scrollback) - move
 // the previous grid up, and mark the bottom K rows dirty.
 //
+// A scroll up by K moves old row X to new row X-K, so the new row Row
+// equals the old row Row+K, and the bottom K rows are new content which is
+// not compared at all. The whole detection is skipped when the grid did
+// not change since the previous cycle - not only as an optimization: an
+// unchanged all-blank grid matches every shift (blank equals blank at any
+// offset), so without the guard the renderer would detect a "scroll" on
+// every 10 ms poll while the console sits blank and push a blank line
+// into the terminal's scrollback each time; the scrollbar keeps filling
+// with blank history while the visible console does not move at all
+// (0025).
+//
+
+STATIC BOOLEAN VtGridsEqual(
+        VOID)
+{
+        ULONG Cells;
+        ULONG Index;
+
+        Cells = (ULONG) VtWidth * (ULONG) VtHeight;
+
+        for (Index = 0; Index < Cells; ++Index) {
+                if (VtCur[Index].Char.UnicodeChar != VtPrev[Index].Char.UnicodeChar ||
+                        VtCur[Index].Attributes != VtPrev[Index].Attributes) {
+                        return FALSE;
+                }
+        }
+
+        return TRUE;
+}
 
 STATIC VOID VtDetectAndEmitScroll(
-	VOID)
+        VOID)
 {
-	ULONG Shift;
-	ULONG MaximumShift;
-	ULONG ShiftedRows;
-	ULONG Row;
-	ULONG Column;
-	BOOLEAN Scrolled;
+        ULONG Shift;
+        ULONG MaximumShift;
+        ULONG ShiftedRows;
+        ULONG Row;
+        ULONG Column;
+        BOOLEAN Scrolled;
 
-	MaximumShift = (ULONG) VtHeight - 1;
+        if (VtGridsEqual()) {
+                return;
+        }
 
-	for (Shift = 1; Shift <= MaximumShift; ++Shift) {
-		Scrolled = TRUE;
+        MaximumShift = (ULONG) VtHeight - 1;
 
-		//
-		// After a scroll by Shift rows, the new rows 0..(Height - Shift - 1)
-		// equal the old rows Shift..(Height - 1), so exactly those row pairs
-		// are compared: the new row (Row + Shift) against the old row (Row).
-		// (0024: this loop used to compare Height - 1 row pairs no matter
-		// what the shift was, reading past the end of the grid - and
-		// failing the match - for every shift above one row, so any output
-		// faster than one row per poll never scrolled the terminal and the
-		// terminal's scrollback never grew at all.)
-		//
+        for (Shift = 1; Shift <= MaximumShift; ++Shift) {
+                Scrolled = TRUE;
 
-		ShiftedRows = (ULONG) VtHeight - Shift;
+                //
+                // Exactly the rows a scroll up by Shift makes equal are
+                // compared: the new row (Row) against the old row
+                // (Row + Shift), for Row in 0..(Height - Shift - 1).
+                //
+                // (0025: this used to compare the new row Row+Shift against
+                // the old row Row - the pairs a scroll does NOT make equal,
+                // which are equal only when the old content repeated with
+                // period 2*Shift. Blank screens therefore matched every
+                // shift and the renderer emitted a phantom scroll line on
+                // every poll, while real scrolls on a screen full of
+                // distinct text lines matched nothing and fell through to
+                // the full repaint without ever growing the terminal's
+                // scrollback.)
+                //
 
-		for (Row = 0; Row < ShiftedRows; ++Row) {
-			PCHAR_INFO NewRow;
-			PCHAR_INFO OldRow;
+                ShiftedRows = (ULONG) VtHeight - Shift;
 
-			NewRow = VtCur + ((Row + Shift) * (ULONG) VtWidth);
-			OldRow = VtPrev + (Row * (ULONG) VtWidth);
+                for (Row = 0; Row < ShiftedRows; ++Row) {
+                        PCHAR_INFO NewRow;
+                        PCHAR_INFO OldRow;
 
-			for (Column = 0; Column < (ULONG) VtWidth; ++Column) {
-				if (NewRow[Column].Char.UnicodeChar != OldRow[Column].Char.UnicodeChar ||
-						NewRow[Column].Attributes != OldRow[Column].Attributes) {
+                        NewRow = VtCur + (Row * (ULONG) VtWidth);
+                        OldRow = VtPrev + ((Row + Shift) * (ULONG) VtWidth);
 
-					Scrolled = FALSE;
-					break;
-				}
-			}
+                        for (Column = 0; Column < (ULONG) VtWidth; ++Column) {
+                                if (NewRow[Column].Char.UnicodeChar != OldRow[Column].Char.UnicodeChar ||
+                                                NewRow[Column].Attributes != OldRow[Column].Attributes) {
 
-			if (!Scrolled) {
-				break;
-			}
-		}
+                                        Scrolled = FALSE;
+                                        break;
+                                }
+                        }
 
-		if (Scrolled) {
-			//
-			// Park the terminal cursor on the bottom row and emit one
-			// linefeed per scrolled row; each one scrolls the whole screen
-			// up by a row and moves the top row into the terminal's
-			// scrollback. The Shift new bottom rows are repainted right
-			// after this, and the terminal cursor is put back at the
-			// console's position at the end of the render cycle.
-			//
+                        if (!Scrolled) {
+                                break;
+                        }
+                }
 
-			VtOutCup((ULONG) VtHeight, 1);
+                if (Scrolled) {
+                        //
+                        // Park the terminal cursor on the bottom row and emit one
+                        // linefeed per scrolled row; each one scrolls the whole screen
+                        // up by a row and moves the top row into the terminal's
+                        // scrollback. The Shift new bottom rows are repainted right
+                        // after this, and the terminal cursor is put back at the
+                        // console's position at the end of the render cycle.
+                        //
 
-			for (Row = 0; Row < Shift; ++Row) {
-				VtOutByte('\n');
-			}
+                        VtOutCup((ULONG) VtHeight, 1);
 
-			//
-			// Move the previous grid content up by Shift rows and mark the
-			// bottom Shift rows dirty.
-			//
+                        for (Row = 0; Row < Shift; ++Row) {
+                                VtOutByte('\n');
+                        }
 
-			{
-				ULONG RowsToMove;
+                        //
+                        // Move the previous grid content up by Shift rows and mark the
+                        // bottom Shift rows dirty.
+                        //
 
-				RowsToMove = (ULONG) VtHeight - Shift;
+                        {
+                                ULONG RowsToMove;
 
-				CopyMemory(
-						VtPrev,
-						VtPrev + (Shift * (ULONG) VtWidth),
-						RowsToMove * (ULONG) VtWidth * sizeof(CHAR_INFO));
-			}
+                                RowsToMove = (ULONG) VtHeight - Shift;
 
-			for (Row = (ULONG) VtHeight - Shift; Row < (ULONG) VtHeight; ++Row) {
-				VtRowDirty[Row] = TRUE;
-			}
+                                CopyMemory(
+                                                VtPrev,
+                                                VtPrev + (Shift * (ULONG) VtWidth),
+                                                RowsToMove * (ULONG) VtWidth * sizeof(CHAR_INFO));
+                        }
 
-			return;
-		}
-	}
+                        for (Row = (ULONG) VtHeight - Shift; Row < (ULONG) VtHeight; ++Row) {
+                                VtRowDirty[Row] = TRUE;
+                        }
+
+                        return;
+                }
+        }
 }
 
 //
@@ -527,406 +584,406 @@ STATIC VOID VtDetectAndEmitScroll(
 //
 
 STATIC VOID VtEmitRow(
-	IN	ULONG	Row)
+        IN      ULONG   Row)
 {
-	PCHAR_INFO Cells;
-	ULONG Column;
-	ULONG LastNonBlankColumn;
-	BOOLEAN AllBlank;
-	WORD BlankAttributes;
+        PCHAR_INFO Cells;
+        ULONG Column;
+        ULONG LastNonBlankColumn;
+        BOOLEAN AllBlank;
+        WORD BlankAttributes;
 
-	Cells = VtCur + (Row * (ULONG) VtWidth);
+        Cells = VtCur + (Row * (ULONG) VtWidth);
 
-	//
-	// Find the last non-blank cell, and check whether the row is entirely
-	// blank.
-	//
+        //
+        // Find the last non-blank cell, and check whether the row is entirely
+        // blank.
+        //
 
-	AllBlank = TRUE;
-	BlankAttributes = Cells[0].Attributes;
-	LastNonBlankColumn = 0;
+        AllBlank = TRUE;
+        BlankAttributes = Cells[0].Attributes;
+        LastNonBlankColumn = 0;
 
-	for (Column = 0; Column < (ULONG) VtWidth; ++Column) {
-		if (Cells[Column].Char.UnicodeChar != L' ' &&
-			Cells[Column].Char.UnicodeChar != 0) {
+        for (Column = 0; Column < (ULONG) VtWidth; ++Column) {
+                if (Cells[Column].Char.UnicodeChar != L' ' &&
+                        Cells[Column].Char.UnicodeChar != 0) {
 
-			AllBlank = FALSE;
-			LastNonBlankColumn = Column;
-		} else if (Cells[Column].Attributes != BlankAttributes) {
-			//
-			// A blank cell with a different color still needs to be
-			// painted.
-			//
+                        AllBlank = FALSE;
+                        LastNonBlankColumn = Column;
+                } else if (Cells[Column].Attributes != BlankAttributes) {
+                        //
+                        // A blank cell with a different color still needs to be
+                        // painted.
+                        //
 
-			AllBlank = FALSE;
-			LastNonBlankColumn = Column;
-		}
-	}
+                        AllBlank = FALSE;
+                        LastNonBlankColumn = Column;
+                }
+        }
 
-	VtOutCup(Row + 1, 1);
+        VtOutCup(Row + 1, 1);
 
-	if (AllBlank) {
-		//
-		// Clear the whole line with the blank color.
-		//
+        if (AllBlank) {
+                //
+                // Clear the whole line with the blank color.
+                //
 
-		VtOutSgr(BlankAttributes);
-		VtOutRaw((CONST BYTE *) "\x1b[2K", 4);
-		return;
-	}
+                VtOutSgr(BlankAttributes);
+                VtOutRaw((CONST BYTE *) "\x1b[2K", 4);
+                return;
+        }
 
-	//
-	// Emit the text of the row in attribute runs.
-	//
-	{
-		ULONG RunStart;
+        //
+        // Emit the text of the row in attribute runs.
+        //
+        {
+                ULONG RunStart;
 
-		RunStart = 0;
+                RunStart = 0;
 
-		while (RunStart <= LastNonBlankColumn) {
-			WORD RunAttributes;
-			ULONG RunEnd;
-			ULONG RunColumn;
+                while (RunStart <= LastNonBlankColumn) {
+                        WORD RunAttributes;
+                        ULONG RunEnd;
+                        ULONG RunColumn;
 
-			RunAttributes = Cells[RunStart].Attributes;
-			RunEnd = RunStart;
+                        RunAttributes = Cells[RunStart].Attributes;
+                        RunEnd = RunStart;
 
-			while (RunEnd + 1 <= LastNonBlankColumn &&
-				Cells[RunEnd + 1].Attributes == RunAttributes) {
-				++RunEnd;
-			}
+                        while (RunEnd + 1 <= LastNonBlankColumn &&
+                                Cells[RunEnd + 1].Attributes == RunAttributes) {
+                                ++RunEnd;
+                        }
 
-			VtOutSgr(RunAttributes);
+                        VtOutSgr(RunAttributes);
 
-			for (RunColumn = RunStart; RunColumn <= RunEnd; ++RunColumn) {
-				WCHAR Character;
-				WCHAR NextCharacter;
+                        for (RunColumn = RunStart; RunColumn <= RunEnd; ++RunColumn) {
+                                WCHAR Character;
+                                WCHAR NextCharacter;
 
-				Character = Cells[RunColumn].Char.UnicodeChar;
+                                Character = Cells[RunColumn].Char.UnicodeChar;
 
-				if (Character == 0) {
-					Character = L' ';
-				}
+                                if (Character == 0) {
+                                        Character = L' ';
+                                }
 
-				//
-				// Combine surrogate pairs; skip the trailing cell of a
-				// full-width (DBCS) character.
-				//
+                                //
+                                // Combine surrogate pairs; skip the trailing cell of a
+                                // full-width (DBCS) character.
+                                //
 
-				if (Character >= 0xD800 && Character <= 0xDBFF &&
-					RunColumn < RunEnd) {
+                                if (Character >= 0xD800 && Character <= 0xDBFF &&
+                                        RunColumn < RunEnd) {
 
-					NextCharacter = Cells[RunColumn + 1].Char.UnicodeChar;
+                                        NextCharacter = Cells[RunColumn + 1].Char.UnicodeChar;
 
-					if (NextCharacter >= 0xDC00 && NextCharacter <= 0xDFFF) {
-						VtOutUtf8SurrogatePair(Character, NextCharacter);
-						++RunColumn;
-						continue;
-					}
-				}
+                                        if (NextCharacter >= 0xDC00 && NextCharacter <= 0xDFFF) {
+                                                VtOutUtf8SurrogatePair(Character, NextCharacter);
+                                                ++RunColumn;
+                                                continue;
+                                        }
+                                }
 
-				if (Cells[RunColumn].Attributes & COMMON_LVB_TRAILING_BYTE) {
-					// Second cell of a double-width character: the terminal
-					// renders it automatically.
+                                if (Cells[RunColumn].Attributes & COMMON_LVB_TRAILING_BYTE) {
+                                        // Second cell of a double-width character: the terminal
+                                        // renders it automatically.
 
-					continue;
-				}
+                                        continue;
+                                }
 
-				VtOutUtf8Char(Character);
-			}
+                                VtOutUtf8Char(Character);
+                        }
 
-			RunStart = RunEnd + 1;
-		}
-	}
+                        RunStart = RunEnd + 1;
+                }
+        }
 
-		//
-		// If the line got shorter, erase the rest of it with the color of
-		// the first trailing blank cell.
-		//
+                //
+                // If the line got shorter, erase the rest of it with the color of
+                // the first trailing blank cell.
+                //
 
-		if (LastNonBlankColumn + 1 < (ULONG) VtWidth) {
-			VtOutSgr(Cells[LastNonBlankColumn + 1].Attributes);
-			VtOutRaw((CONST BYTE *) "\x1b[K", 3);
-		}
-	}
+                if (LastNonBlankColumn + 1 < (ULONG) VtWidth) {
+                        VtOutSgr(Cells[LastNonBlankColumn + 1].Attributes);
+                        VtOutRaw((CONST BYTE *) "\x1b[K", 3);
+                }
+        }
 
 //
 // One rendering cycle.
 //
 
 STATIC VOID VtRenderCycle(
-	IN	PCONSOLE_SCREEN_BUFFER_INFO	Info)
+        IN      PCONSOLE_SCREEN_BUFFER_INFO     Info)
 {
-	SMALL_RECT ReadRegion;
-	BOOLEAN AllBlank;
-	BOOLEAN HadContent;
-	ULONG Row;
+        SMALL_RECT ReadRegion;
+        BOOLEAN AllBlank;
+        BOOLEAN HadContent;
+        ULONG Row;
 
-	//
-	// Read the visible window into the current grid.
-	//
+        //
+        // Read the visible window into the current grid.
+        //
 
-	ReadRegion = Info->srWindow;
+        ReadRegion = Info->srWindow;
 
-	{
-		COORD GridSize;
-		COORD GridOrigin;
+        {
+                COORD GridSize;
+                COORD GridOrigin;
 
-		GridSize.X = VtWidth;
-		GridSize.Y = VtHeight;
-		GridOrigin.X = 0;
-		GridOrigin.Y = 0;
+                GridSize.X = VtWidth;
+                GridSize.Y = VtHeight;
+                GridOrigin.X = 0;
+                GridOrigin.Y = 0;
 
-		if (!ReadConsoleOutputW(
-			ConPtyAgentState.ConOut,
-			VtCur,
-			GridSize,
-			GridOrigin,
-			&ReadRegion)) {
+                if (!ReadConsoleOutputW(
+                        ConPtyAgentState.ConOut,
+                        VtCur,
+                        GridSize,
+                        GridOrigin,
+                        &ReadRegion)) {
 
-			//
-			// The console is gone.
-			//
+                        //
+                        // The console is gone.
+                        //
 
-			ExitProcess(0);
-		}
-	}
+                        ExitProcess(0);
+                }
+        }
 
-	//
-	// Scroll detection (only meaningful if the grid sizes match, which they
-	// do after the resize handling in the main loop).
-	//
+        //
+        // Scroll detection (only meaningful if the grid sizes match, which they
+        // do after the resize handling in the main loop).
+        //
 
-	VtDetectAndEmitScroll();
+        VtDetectAndEmitScroll();
 
-	//
-	// Repaint changed rows.
-	//
+        //
+        // Repaint changed rows.
+        //
 
-	AllBlank = TRUE;
-	HadContent = FALSE;
+        AllBlank = TRUE;
+        HadContent = FALSE;
 
-	for (Row = 0; Row < (ULONG) VtHeight; ++Row) {
-		PCHAR_INFO CurRow;
-		PCHAR_INFO PrevRow;
-		ULONG Column;
+        for (Row = 0; Row < (ULONG) VtHeight; ++Row) {
+                PCHAR_INFO CurRow;
+                PCHAR_INFO PrevRow;
+                ULONG Column;
 
-		CurRow = VtCur + (Row * (ULONG) VtWidth);
-		PrevRow = VtPrev + (Row * (ULONG) VtWidth);
+                CurRow = VtCur + (Row * (ULONG) VtWidth);
+                PrevRow = VtPrev + (Row * (ULONG) VtWidth);
 
-		for (Column = 0; Column < (ULONG) VtWidth; ++Column) {
-			WCHAR Character;
+                for (Column = 0; Column < (ULONG) VtWidth; ++Column) {
+                        WCHAR Character;
 
-			Character = CurRow[Column].Char.UnicodeChar;
+                        Character = CurRow[Column].Char.UnicodeChar;
 
-			if (Character != L' ' && Character != 0) {
-				AllBlank = FALSE;
-				HadContent = TRUE;
-			}
+                        if (Character != L' ' && Character != 0) {
+                                AllBlank = FALSE;
+                                HadContent = TRUE;
+                        }
 
-			if (PrevRow[Column].Char.UnicodeChar != L' ' &&
-				PrevRow[Column].Char.UnicodeChar != 0) {
-				HadContent = TRUE;
-			}
-		}
+                        if (PrevRow[Column].Char.UnicodeChar != L' ' &&
+                                PrevRow[Column].Char.UnicodeChar != 0) {
+                                HadContent = TRUE;
+                        }
+                }
 
-		if (VtRowDirty[Row] || !VtRowsEqual(CurRow, PrevRow)) {
-			VtEmitRow(Row);
-		}
-	}
+                if (VtRowDirty[Row] || !VtRowsEqual(CurRow, PrevRow)) {
+                        VtEmitRow(Row);
+                }
+        }
 
-	//
-	// If the entire screen went blank (e.g. cls), a single ED is much
-	// cheaper than 25 empty rows.
-	//
+        //
+        // If the entire screen went blank (e.g. cls), a single ED is much
+        // cheaper than 25 empty rows.
+        //
 
-	if (AllBlank && HadContent) {
-		VtOutRaw((CONST BYTE *) "\x1b[2J\x1b[H", 7);
-	}
+        if (AllBlank && HadContent) {
+                VtOutRaw((CONST BYTE *) "\x1b[2J\x1b[H", 7);
+        }
 
-	//
-	// Position the terminal cursor where the console cursor is. This is
-	// emitted every cycle; it is only a handful of bytes and guarantees
-	// convergence.
-	//
+        //
+        // Position the terminal cursor where the console cursor is. This is
+        // emitted every cycle; it is only a handful of bytes and guarantees
+        // convergence.
+        //
 
-	VtOutCup(
-		(ULONG) (Info->dwCursorPosition.Y - Info->srWindow.Top) + 1,
-		(ULONG) (Info->dwCursorPosition.X - Info->srWindow.Left) + 1);
+        VtOutCup(
+                (ULONG) (Info->dwCursorPosition.Y - Info->srWindow.Top) + 1,
+                (ULONG) (Info->dwCursorPosition.X - Info->srWindow.Left) + 1);
 
-	//
-	// Update the previous grid.
-	//
+        //
+        // Update the previous grid.
+        //
 
-	CopyMemory(VtPrev, VtCur, (ULONG) VtWidth * (ULONG) VtHeight * sizeof(CHAR_INFO));
+        CopyMemory(VtPrev, VtCur, (ULONG) VtWidth * (ULONG) VtHeight * sizeof(CHAR_INFO));
 }
 
 DWORD WINAPI ConPtyOutputThread(
-	IN	PVOID	Parameter)
+        IN      PVOID   Parameter)
 {
-	CONSOLE_SCREEN_BUFFER_INFO Info;
-	ULONG Cycle;
+        CONSOLE_SCREEN_BUFFER_INFO Info;
+        ULONG Cycle;
 
-	UNREFERENCED_PARAMETER(Parameter);
+        UNREFERENCED_PARAMETER(Parameter);
 
-	ZeroMemory(&Info, sizeof(Info));
+        ZeroMemory(&Info, sizeof(Info));
 
-	//
-	// Wait for the initial grid allocation to succeed.
-	//
+        //
+        // Wait for the initial grid allocation to succeed.
+        //
 
-	while (VtCur == NULL) {
-		if (!GetConsoleScreenBufferInfo(ConPtyAgentState.ConOut, &Info)) {
-			ExitProcess(0);
-		}
+        while (VtCur == NULL) {
+                if (!GetConsoleScreenBufferInfo(ConPtyAgentState.ConOut, &Info)) {
+                        ExitProcess(0);
+                }
 
-		if (!VtAllocateGrids(
-			(SHORT) (Info.srWindow.Right - Info.srWindow.Left + 1),
-			(SHORT) (Info.srWindow.Bottom - Info.srWindow.Top + 1))) {
+                if (!VtAllocateGrids(
+                        (SHORT) (Info.srWindow.Right - Info.srWindow.Left + 1),
+                        (SHORT) (Info.srWindow.Bottom - Info.srWindow.Top + 1))) {
 
-			Sleep(1000);
-			continue;
-		}
+                        Sleep(1000);
+                        continue;
+                }
 
-		VtDirtyAllRows();
-	}
+                VtDirtyAllRows();
+        }
 
-	Cycle = 0;
+        Cycle = 0;
 
-	while (TRUE) {
-		SHORT WindowWidth;
-		SHORT WindowHeight;
+        while (TRUE) {
+                SHORT WindowWidth;
+                SHORT WindowHeight;
 
-		Sleep(VT_OUTPUT_POLL_MS);
+                Sleep(VT_OUTPUT_POLL_MS);
 
-		if (!GetConsoleScreenBufferInfo(ConPtyAgentState.ConOut, &Info)) {
-			//
-			// The console was destroyed (e.g. every client process exited).
-			//
+                if (!GetConsoleScreenBufferInfo(ConPtyAgentState.ConOut, &Info)) {
+                        //
+                        // The console was destroyed (e.g. every client process exited).
+                        //
 
-			ExitProcess(0);
-		}
+                        ExitProcess(0);
+                }
 
-		WindowWidth = (SHORT) (Info.srWindow.Right - Info.srWindow.Left + 1);
-		WindowHeight = (SHORT) (Info.srWindow.Bottom - Info.srWindow.Top + 1);
+                WindowWidth = (SHORT) (Info.srWindow.Right - Info.srWindow.Left + 1);
+                WindowHeight = (SHORT) (Info.srWindow.Bottom - Info.srWindow.Top + 1);
 
-		if (WindowWidth != VtWidth || WindowHeight != VtHeight) {
-			//
-			// The console was resized (either by ResizePseudoConsole or by
-			// the client, e.g. "mode con"). Reallocate the grids, tell the
-			// terminal to resize its pane, and repaint everything.
-			//
+                if (WindowWidth != VtWidth || WindowHeight != VtHeight) {
+                        //
+                        // The console was resized (either by ResizePseudoConsole or by
+                        // the client, e.g. "mode con"). Reallocate the grids, tell the
+                        // terminal to resize its pane, and repaint everything.
+                        //
 
-			if (!VtAllocateGrids(WindowWidth, WindowHeight)) {
-				continue;
-			}
+                        if (!VtAllocateGrids(WindowWidth, WindowHeight)) {
+                                continue;
+                        }
 
-			VtDirtyAllRows();
+                        VtDirtyAllRows();
 
-			VtOutRaw((CONST BYTE *) "\x1b[8;", 4);
-			VtOutDecimal((ULONG) WindowHeight);
-			VtOutByte(';');
-			VtOutDecimal((ULONG) WindowWidth);
-			VtOutByte('t');
-		}
+                        VtOutRaw((CONST BYTE *) "\x1b[8;", 4);
+                        VtOutDecimal((ULONG) WindowHeight);
+                        VtOutByte(';');
+                        VtOutDecimal((ULONG) WindowWidth);
+                        VtOutByte('t');
+                }
 
-		VtRenderCycle(&Info);
+                VtRenderCycle(&Info);
 
-		//
-		// Cursor visibility.
-		//
+                //
+                // Cursor visibility.
+                //
 
-		if (Cycle % VT_CURSORINFO_POLL_CYCLES == 0) {
-			CONSOLE_CURSOR_INFO CursorInfo;
+                if (Cycle % VT_CURSORINFO_POLL_CYCLES == 0) {
+                        CONSOLE_CURSOR_INFO CursorInfo;
 
-			if (GetConsoleCursorInfo(ConPtyAgentState.ConOut, &CursorInfo)) {
-				if (!VtHaveCursorVisible || !!CursorInfo.bVisible != VtLastCursorVisible) {
-					VtOutRaw(
-						CursorInfo.bVisible ?
-						(CONST BYTE *) "\x1b[?25h" : (CONST BYTE *) "\x1b[?25l",
-						6);
+                        if (GetConsoleCursorInfo(ConPtyAgentState.ConOut, &CursorInfo)) {
+                                if (!VtHaveCursorVisible || !!CursorInfo.bVisible != VtLastCursorVisible) {
+                                        VtOutRaw(
+                                                CursorInfo.bVisible ?
+                                                (CONST BYTE *) "\x1b[?25h" : (CONST BYTE *) "\x1b[?25l",
+                                                6);
 
-					VtHaveCursorVisible = TRUE;
-					VtLastCursorVisible = !!CursorInfo.bVisible;
-				}
-			}
-		}
+                                        VtHaveCursorVisible = TRUE;
+                                        VtLastCursorVisible = !!CursorInfo.bVisible;
+                                }
+                        }
+                }
 
-		//
-		// Window title.
-		//
+                //
+                // Window title.
+                //
 
-		if (Cycle % VT_TITLE_POLL_CYCLES == 0) {
-			WCHAR Title[VT_MAX_TITLE_CCH];
+                if (Cycle % VT_TITLE_POLL_CYCLES == 0) {
+                        WCHAR Title[VT_MAX_TITLE_CCH];
 
-			if (GetConsoleTitleW(Title, ARRAYSIZE(Title)) > 0) {
-				ULONG Index;
+                        if (GetConsoleTitleW(Title, ARRAYSIZE(Title)) > 0) {
+                                ULONG Index;
 
-				//
-				// Sanitize the title: control characters would
-				// corrupt the OSC string.
-				//
+                                //
+                                // Sanitize the title: control characters would
+                                // corrupt the OSC string.
+                                //
 
-				for (Index = 0; Index < ARRAYSIZE(Title) && Title[Index] != L'\0'; ++Index) {
-					if (Title[Index] < 0x20) {
-						Title[Index] = L' ';
-					}
-				}
+                                for (Index = 0; Index < ARRAYSIZE(Title) && Title[Index] != L'\0'; ++Index) {
+                                        if (Title[Index] < 0x20) {
+                                                Title[Index] = L' ';
+                                        }
+                                }
 
-				if (!VtHaveTitle || lstrcmpiW(Title, VtLastTitle) != 0) {
-					ULONG Length;
+                                if (!VtHaveTitle || lstrcmpiW(Title, VtLastTitle) != 0) {
+                                        ULONG Length;
 
-					Length = 0;
-					while (Title[Length] != L'\0') {
-						++Length;
-					}
+                                        Length = 0;
+                                        while (Title[Length] != L'\0') {
+                                                ++Length;
+                                        }
 
-					VtOutRaw((CONST BYTE *) "\x1b]0;", 4);
+                                        VtOutRaw((CONST BYTE *) "\x1b]0;", 4);
 
-					for (Index = 0; Index < Length; ++Index) {
-						VtOutUtf8Char(Title[Index]);
-					}
+                                        for (Index = 0; Index < Length; ++Index) {
+                                                VtOutUtf8Char(Title[Index]);
+                                        }
 
-					VtOutByte(0x07);
+                                        VtOutByte(0x07);
 
-					CopyMemory(VtLastTitle, Title, (Length + 1) * sizeof(WCHAR));
-					VtHaveTitle = TRUE;
-				}
-			}
-		}
+                                        CopyMemory(VtLastTitle, Title, (Length + 1) * sizeof(WCHAR));
+                                        VtHaveTitle = TRUE;
+                                }
+                        }
+                }
 
-		//
-		// Session lifetime: if a client has been seen attached, and we are
-		// now alone on this console, the shell exited: close the VT streams
-		// by terminating the agent.
-		//
+                //
+                // Session lifetime: if a client has been seen attached, and we are
+                // now alone on this console, the shell exited: close the VT streams
+                // by terminating the agent.
+                //
 
-		if (Cycle % VT_CLIENTCOUNT_POLL_CYCLES == 0) {
-			ULONG ProcessIdList[64];
-			ULONG ProcessCount;
+                if (Cycle % VT_CLIENTCOUNT_POLL_CYCLES == 0) {
+                        ULONG ProcessIdList[64];
+                        ULONG ProcessCount;
 
-			ProcessCount = GetConsoleProcessList(
-				ProcessIdList,
-				ARRAYSIZE(ProcessIdList));
+                        ProcessCount = GetConsoleProcessList(
+                                ProcessIdList,
+                                ARRAYSIZE(ProcessIdList));
 
-			if (ProcessCount != 0) {
-				if (ProcessCount > 1) {
-					VtSeenClient = TRUE;
-				} else if (VtSeenClient) {
-					ExitProcess(0);
-				}
-			}
-		}
+                        if (ProcessCount != 0) {
+                                if (ProcessCount > 1) {
+                                        VtSeenClient = TRUE;
+                                } else if (VtSeenClient) {
+                                        ExitProcess(0);
+                                }
+                        }
+                }
 
-		//
-		// Flush the output buffer.
-		//
+                //
+                // Flush the output buffer.
+                //
 
-		if (VtOutUsed != 0) {
-			ConPtyWriteOutput(VtOut, VtOutUsed);
-			VtOutUsed = 0;
-		}
+                if (VtOutUsed != 0) {
+                        ConPtyWriteOutput(VtOut, VtOutUsed);
+                        VtOutUsed = 0;
+                }
 
-		++Cycle;
-	}
+                ++Cycle;
+        }
 }

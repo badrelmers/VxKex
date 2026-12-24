@@ -1,230 +1,231 @@
 LIBRARY KxBase
 EXPORTS
-	;; appmodel.c
-	AppPolicyGetProcessTerminationMethod
-	AppPolicyGetThreadInitializationType
-	AppPolicyGetWindowingModel
-	AppXGetPackageSid
-	AppXFreeMemory
-	GetApplicationUserModelId
-	GetCurrentApplicationUserModelId
-	GetCurrentPackageFullName
-	GetCurrentPackageId
-	GetPackageId
-	GetPackageFamilyName
-	GetPackageFullName
-	GetPackagesByPackageFamily
-	PackageIdFromFullName
-	PackageFamilyNameFromFullName
-	GetPackagePath
-	GetPackagePathByFullName
-	GetPackagePathByFullName2
-	GetCurrentPackageFamilyName
-	AppContainerRegisterSid
-	AppContainerUnregisterSid
+        ;; appmodel.c
+        AppPolicyGetProcessTerminationMethod
+        AppPolicyGetThreadInitializationType
+        AppPolicyGetWindowingModel
+        AppXGetPackageSid
+        AppXFreeMemory
+        GetApplicationUserModelId
+        GetCurrentApplicationUserModelId
+        GetCurrentPackageFullName
+        GetCurrentPackageId
+        GetPackageId
+        GetPackageFamilyName
+        GetPackageFullName
+        GetPackagesByPackageFamily
+        PackageIdFromFullName
+        PackageFamilyNameFromFullName
+        GetPackagePath
+        GetPackagePathByFullName
+        GetPackagePathByFullName2
+        GetCurrentPackageFamilyName
+        AppContainerRegisterSid
+        AppContainerUnregisterSid
 
-	;; appstate.c
-	RegisterAppStateChangeNotification
-	UnregisterAppStateChangeNotification
+        ;; appstate.c
+        RegisterAppStateChangeNotification
+        UnregisterAppStateChangeNotification
 
-	;; cfgmgr.c
-	CM_Register_Notification
-	CM_Unregister_Notification
+        ;; cfgmgr.c
+        CM_Register_Notification
+        CM_Unregister_Notification
 
-	;; console.c
-	GetConsoleMode						= Ext_GetConsoleMode
-	SetConsoleMode						= Ext_SetConsoleMode
-	GetConsoleTitleA					= Ext_GetConsoleTitleA
-	GetConsoleTitleW					= Ext_GetConsoleTitleW
-	GetConsoleOriginalTitleA			= Ext_GetConsoleOriginalTitleA
-	GetConsoleOriginalTitleW			= Ext_GetConsoleOriginalTitleW
-	WriteConsoleA						= Ext_WriteConsoleA
-	WriteConsoleW						= Ext_WriteConsoleW
-	FreeConsole							= Ext_FreeConsole
-	CreatePseudoConsole
-	ResizePseudoConsole
-	ClosePseudoConsole
+        ;; console.c
+        GetConsoleMode                                          = Ext_GetConsoleMode
+        SetConsoleMode                                          = Ext_SetConsoleMode
+        GetConsoleTitleA                                        = Ext_GetConsoleTitleA
+        GetConsoleTitleW                                        = Ext_GetConsoleTitleW
+        GetConsoleOriginalTitleA                        = Ext_GetConsoleOriginalTitleA
+        GetConsoleOriginalTitleW                        = Ext_GetConsoleOriginalTitleW
+        WriteConsoleA                                           = Ext_WriteConsoleA
+        WriteConsoleW                                           = Ext_WriteConsoleW
+        FreeConsole                                                     = Ext_FreeConsole
+        CreatePseudoConsole
+        ResizePseudoConsole
+        ClosePseudoConsole
 
-	;; file.c
-	CreateFile2
-	GetTempPath2A
-	GetTempPath2W
-	CopyFile2
-	GetOverlappedResultEx
-	GetFileInformationByName
-	DeviceIoControl						= Ext_DeviceIoControl
-	ReadFile							= Ext_ReadFile
-	WriteFile							= Ext_WriteFile
-	SetHandleInformation				= Ext_SetHandleInformation
-	GetFileInformationByHandleEx		= Ext_GetFileInformationByHandleEx
+        ;; file.c
+        CreateFile2
+        GetTempPath2A
+        GetTempPath2W
+        CopyFile2
+        GetOverlappedResultEx
+        GetFileInformationByName
+        DeviceIoControl                                         = Ext_DeviceIoControl
+        ReadFile                                                        = Ext_ReadFile
+        WriteFile                                                       = Ext_WriteFile
+        SetHandleInformation                            = Ext_SetHandleInformation
+        GetFileInformationByHandleEx            = Ext_GetFileInformationByHandleEx
 
-	;; fls.c
-	FlsGetValue2
+        ;; fls.c
+        FlsGetValue2
 
-	;; geoname.c
-	GetUserDefaultGeoName
+        ;; geoname.c
+        GetUserDefaultGeoName
 
-	;; handle.c
-	CompareObjectHandles
+        ;; handle.c
+        CompareObjectHandles
 
-	;; heap.c
-	HeapCreate							= Ext_HeapCreate
+        ;; heap.c
+        HeapCreate                                                      = Ext_HeapCreate
 
-	;; misc.c
-	GetOsSafeBootMode
-	GetFirmwareType
-	GetSystemWindowsDirectoryW			= Ext_GetSystemWindowsDirectoryW
-	GetIsEdpEnabled
-	SubscribeEdpEnabledStateChange
-	UnsubscribeEdpEnabledStateChange
-	GetIsWdagEnabled
-	SubscribeWdagEnabledStateChange
-	UnsubscribeWdagEnabledStateChange
-	IsEnclaveTypeSupported
+        ;; misc.c
+        GetOsSafeBootMode
+        GetFirmwareType
+        GetSystemWindowsDirectoryW                      = Ext_GetSystemWindowsDirectoryW
+        GetIsEdpEnabled
+        SubscribeEdpEnabledStateChange
+        UnsubscribeEdpEnabledStateChange
+        GetIsWdagEnabled
+        SubscribeWdagEnabledStateChange
+        UnsubscribeWdagEnabledStateChange
+        IsEnclaveTypeSupported
 
-	;; module.c
-	LoadPackagedLibrary
-	GetModuleHandleA					= Ext_GetModuleHandleA
-	GetModuleHandleW					= Ext_GetModuleHandleW
-	GetModuleHandleExA					= Ext_GetModuleHandleExA
-	GetModuleHandleExW					= Ext_GetModuleHandleExW
-	LoadLibraryA						= Ext_LoadLibraryA
-	LoadLibraryW						= Ext_LoadLibraryW
-	LoadLibraryExA						= Ext_LoadLibraryExA
-	LoadLibraryExW						= Ext_LoadLibraryExW
-	GetProcAddress						= Ext_GetProcAddress
-	AddDllDirectory						= Ext_AddDllDirectory
-	RemoveDllDirectory					= Ext_RemoveDllDirectory
-	SetDefaultDllDirectories			= Ext_SetDefaultDllDirectories
+        ;; module.c
+        LoadPackagedLibrary
+        GetModuleHandleA                                        = Ext_GetModuleHandleA
+        GetModuleHandleW                                        = Ext_GetModuleHandleW
+        GetModuleHandleExA                                      = Ext_GetModuleHandleExA
+        GetModuleHandleExW                                      = Ext_GetModuleHandleExW
+        LoadLibraryA                                            = Ext_LoadLibraryA
+        LoadLibraryW                                            = Ext_LoadLibraryW
+        LoadLibraryExA                                          = Ext_LoadLibraryExA
+        LoadLibraryExW                                          = Ext_LoadLibraryExW
+        GetProcAddress                                          = Ext_GetProcAddress
+        AddDllDirectory                                         = Ext_AddDllDirectory
+        RemoveDllDirectory                                      = Ext_RemoveDllDirectory
+        SetDefaultDllDirectories                        = Ext_SetDefaultDllDirectories
 
-	;; process.c
-	GetProcessInformation
-	SetProcessInformation
-	SetProcessDefaultCpuSets
-	SetProcessDefaultCpuSetMasks
-	GetProcessDefaultCpuSets
-	GetProcessDefaultCpuSetMasks
-	SetProcessMitigationPolicy
-	GetProcessMitigationPolicy
-	IsProcessInJob						= Ext_IsProcessInJob
-	UpdateProcThreadAttribute			= Ext_UpdateProcThreadAttribute
-	CreateProcessA							= Ext_CreateProcessA
-	CreateProcessW							= Ext_CreateProcessW
-	IsProcessCritical
-	SetProcessValidCallTargets
+        ;; process.c
+        GetProcessInformation
+        SetProcessInformation
+        SetProcessDefaultCpuSets
+        SetProcessDefaultCpuSetMasks
+        GetProcessDefaultCpuSets
+        GetProcessDefaultCpuSetMasks
+        SetProcessMitigationPolicy
+        GetProcessMitigationPolicy
+        IsProcessInJob                                          = Ext_IsProcessInJob
+        UpdateProcThreadAttribute                       = Ext_UpdateProcThreadAttribute
+        CreateProcessA                                                  = Ext_CreateProcessA
+        CreateProcessW                                                  = Ext_CreateProcessW
+        IsProcessCritical
+        SetProcessValidCallTargets
 
-	;; pssapi.c
-	PssCaptureSnapshot
-	PssFreeSnapshot
-	PssQuerySnapshot
-	PssWalkMarkerCreate
+        ;; pssapi.c
+        PssCaptureSnapshot
+        PssFreeSnapshot
+        PssQuerySnapshot
+        PssWalkMarkerCreate
 
-	;; security.c
-	CreateWellKnownSid					= Ext_CreateWellKnownSid
+        ;; security.c
+        CreateWellKnownSid                                      = Ext_CreateWellKnownSid
 
-	;; stubs.c
-	DuplicateHandle						= Stub_DuplicateHandle
-	VirtualAlloc						= Stub_VirtualAlloc
+        ;; stubs.c
+        DuplicateHandle                                         = Stub_DuplicateHandle
+        VirtualAlloc                                            = Stub_VirtualAlloc
 
-	;; synch.c
-	WaitOnAddress
-	WakeByAddressSingle					= KexDll.RtlWakeAddressSingle
-	WakeByAddressAll					= KexDll.RtlWakeAddressAll
+        ;; synch.c
+        WaitOnAddress
+        WakeByAddressSingle                                     = KexDll.RtlWakeAddressSingle
+        WakeByAddressAll                                        = KexDll.RtlWakeAddressAll
+        InitializeCriticalSectionEx                             = Ext_InitializeCriticalSectionEx
 
-	;; thread.c
-	GetThreadDescription
-	SetThreadDescription
-	GetCurrentThreadStackLimits
-	SetThreadInformation
-	GetThreadInformation
-	SetThreadSelectedCpuSets
-	SetThreadSelectedCpuSetMasks
-	GetThreadSelectedCpuSets
-	GetThreadSelectedCpuSetMasks
-	SetThreadpoolTimerEx
-	GetSystemCpuSetInformation
+        ;; thread.c
+        GetThreadDescription
+        SetThreadDescription
+        GetCurrentThreadStackLimits
+        SetThreadInformation
+        GetThreadInformation
+        SetThreadSelectedCpuSets
+        SetThreadSelectedCpuSetMasks
+        GetThreadSelectedCpuSets
+        GetThreadSelectedCpuSetMasks
+        SetThreadpoolTimerEx
+        GetSystemCpuSetInformation
 
-	;; time.c
-	GetSystemTimePreciseAsFileTime
-	QueryUnbiasedInterruptTimePrecise
-	QueryInterruptTime
-	QueryInterruptTimePrecise
-	GetDynamicTimeZoneInformationEffectiveYears
-	EnumDynamicTimeZoneInformation
+        ;; time.c
+        GetSystemTimePreciseAsFileTime
+        QueryUnbiasedInterruptTimePrecise
+        QueryInterruptTime
+        QueryInterruptTimePrecise
+        GetDynamicTimeZoneInformationEffectiveYears
+        EnumDynamicTimeZoneInformation
 
-	;; verspoof.c
-	GetVersionExA						= Ext_GetVersionExA
+        ;; verspoof.c
+        GetVersionExA                                           = Ext_GetVersionExA
 
-	;; vmem.c
-	DiscardVirtualMemory
-	OfferVirtualMemory
-	ReclaimVirtualMemory
-	PrefetchVirtualMemory
-	CreateFileMappingFromApp
-	MapViewOfFileFromApp
-	VirtualAllocFromApp
-	VirtualProtectFromApp
-	OpenFileMappingFromApp
-	MapViewOfFileNuma2
-	UnmapViewOfFile2
-	UnmapViewOfFileEx
-	MapViewOfFile3
-	MapViewOfFile3FromApp
-	VirtualAlloc2
-	VirtualAlloc2FromApp
+        ;; vmem.c
+        DiscardVirtualMemory
+        OfferVirtualMemory
+        ReclaimVirtualMemory
+        PrefetchVirtualMemory
+        CreateFileMappingFromApp
+        MapViewOfFileFromApp
+        VirtualAllocFromApp
+        VirtualProtectFromApp
+        OpenFileMappingFromApp
+        MapViewOfFileNuma2
+        UnmapViewOfFile2
+        UnmapViewOfFileEx
+        MapViewOfFile3
+        MapViewOfFile3FromApp
+        VirtualAlloc2
+        VirtualAlloc2FromApp
 
-	;; wer.c
-	WerRegisterCustomMetadata
-	WerUnregisterCustomMetadata
+        ;; wer.c
+        WerRegisterCustomMetadata
+        WerUnregisterCustomMetadata
 
-	;; wow64.c
-	IsWow64Process2
-	IsWow64GuestMachineSupported
-	Wow64SetThreadDefaultGuestMachine
-	GetSystemWow64Directory2A
-	GetSystemWow64Directory2W
+        ;; wow64.c
+        IsWow64Process2
+        IsWow64GuestMachineSupported
+        Wow64SetThreadDefaultGuestMachine
+        GetSystemWow64Directory2A
+        GetSystemWow64Directory2W
 
-	;;
-	;; KexPathCch
-	;;
+        ;;
+        ;; KexPathCch
+        ;;
 
-	PathAllocCanonicalize
-	PathAllocCombine
-	PathCchAddBackslash
-	PathCchAddBackslashEx
-	PathCchAddExtension
-	PathCchAppend
-	PathCchAppendEx
-	PathCchCanonicalize
-	PathCchCanonicalizeEx
-	PathCchCombine
-	PathCchCombineEx
-	PathCchFindExtension
-	PathCchIsRoot
-	PathCchRemoveBackslash
-	PathCchRemoveBackslashEx
-	PathCchRemoveExtension
-	PathCchRemoveFileSpec
-	PathCchRenameExtension
-	PathCchSkipRoot
-	PathCchStripPrefix
-	PathCchStripToRoot
-	PathIsUNCEx
+        PathAllocCanonicalize
+        PathAllocCombine
+        PathCchAddBackslash
+        PathCchAddBackslashEx
+        PathCchAddExtension
+        PathCchAppend
+        PathCchAppendEx
+        PathCchCanonicalize
+        PathCchCanonicalizeEx
+        PathCchCombine
+        PathCchCombineEx
+        PathCchFindExtension
+        PathCchIsRoot
+        PathCchRemoveBackslash
+        PathCchRemoveBackslashEx
+        PathCchRemoveExtension
+        PathCchRemoveFileSpec
+        PathCchRenameExtension
+        PathCchSkipRoot
+        PathCchStripPrefix
+        PathCchStripToRoot
+        PathIsUNCEx
 
-	;;
-	;; Forwarders to kernel32
-	;;
+        ;;
+        ;; Forwarders to kernel32
+        ;;
 
-	TlsGetValue2						= kernel32.TlsGetValue
+        TlsGetValue2                                            = kernel32.TlsGetValue
 
-	;;
-	;; Forwarders to KxNt
-	;;
+        ;;
+        ;; Forwarders to KxNt
+        ;;
 
-	InitializeCriticalSection			= KxNt.RtlInitializeCriticalSection
+        InitializeCriticalSection                       = KxNt.RtlInitializeCriticalSection
 
-	;;
-	;; Forwarders to KexDll
-	;;
+        ;;
+        ;; Forwarders to KexDll
+        ;;
 
-	ResolveDelayLoadedAPI				= KexDll.KexLdrResolveDelayLoadedAPI
+        ResolveDelayLoadedAPI                           = KexDll.KexLdrResolveDelayLoadedAPI

@@ -13,7 +13,7 @@
 //
 // Author:
 //
-//     vxiiduu (12-Dec-2026)
+//     badrelmers (12-Dec-2026)
 //
 // Environment:
 //
@@ -21,7 +21,7 @@
 //
 // Revision History:
 //
-//     vxiiduu              12-Dec-2026  Initial creation.
+//     badrelmers              12-Dec-2026  Initial creation.
 //     badrelmers              24-Dec-2026  0024: declare ConPtyTerminateClients.
 //
 ///////////////////////////////////////////////////////////////////////////////

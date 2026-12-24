@@ -51,37 +51,37 @@
 // is done directly in kernelbase.dll (or kernel32.dll).
 //
 NTSTATUS NTAPI KexLdrGetDllFullName(
-	IN	PVOID			DllBase OPTIONAL,
-	OUT	PUNICODE_STRING	DllFullPath)
+        IN      PVOID                   DllBase OPTIONAL,
+        OUT     PUNICODE_STRING DllFullPath)
 {
-	PUNICODE_STRING FullPath;
+        PUNICODE_STRING FullPath;
 
-	if (DllBase) {
-		PLDR_DATA_TABLE_ENTRY Entry;
+        if (DllBase) {
+                PLDR_DATA_TABLE_ENTRY Entry;
 
-		if (!LdrpFindLoadedDllByHandle(DllBase, &Entry)) {
-			return STATUS_DLL_NOT_FOUND;
-		}
+                if (!LdrpFindLoadedDllByHandle(DllBase, &Entry)) {
+                        return STATUS_DLL_NOT_FOUND;
+                }
 
-		FullPath = &Entry->FullDllName;
-	} else {
-		FullPath = &NtCurrentPeb()->ProcessParameters->ImagePathName;
-	}
+                FullPath = &Entry->FullDllName;
+        } else {
+                FullPath = &NtCurrentPeb()->ProcessParameters->ImagePathName;
+        }
 
-	if (FullPath) {
-		RtlCopyUnicodeString(DllFullPath, FullPath);
-	} else {
-		DllFullPath->Length = 0;
-	}
+        if (FullPath) {
+                RtlCopyUnicodeString(DllFullPath, FullPath);
+        } else {
+                DllFullPath->Length = 0;
+        }
 
-	if (FullPath->Length > DllFullPath->MaximumLength) {
-		// should technically be STATUS_BUFFER_OVERFLOW because at this
-		// point we've already written the data, but go complain to the
-		// win8 devs.
-		return STATUS_BUFFER_TOO_SMALL;
-	}
+        if (FullPath->Length > DllFullPath->MaximumLength) {
+                // should technically be STATUS_BUFFER_OVERFLOW because at this
+                // point we've already written the data, but go complain to the
+                // win8 devs.
+                return STATUS_BUFFER_TOO_SMALL;
+        }
 
-	return STATUS_SUCCESS;
+        return STATUS_SUCCESS;
 }
 
 //
@@ -91,68 +91,68 @@ NTSTATUS NTAPI KexLdrGetDllFullName(
 // DLL a function call comes from.
 //
 NTSTATUS NTAPI KexLdrGetDllFullNameFromAddress(
-	IN	PCVOID			Address,
-	OUT	PUNICODE_STRING	DllFullPath)
+        IN      PCVOID                  Address,
+        OUT     PUNICODE_STRING DllFullPath)
 {
-	NTSTATUS Status;
-	PLDR_DATA_TABLE_ENTRY Entry;
+        NTSTATUS Status;
+        PLDR_DATA_TABLE_ENTRY Entry;
 
-	if (!Address || !DllFullPath) {
-		return STATUS_INVALID_PARAMETER;
-	}
+        if (!Address || !DllFullPath) {
+                return STATUS_INVALID_PARAMETER;
+        }
 
-	Status = LdrFindEntryForAddress(Address, &Entry);
-	if (!NT_SUCCESS(Status)) {
-		return Status;
-	}
+        Status = LdrFindEntryForAddress(Address, &Entry);
+        if (!NT_SUCCESS(Status)) {
+                return Status;
+        }
 
-	if (Entry->FullDllName.Length > DllFullPath->MaximumLength) {
-		return STATUS_BUFFER_TOO_SMALL;
-	}
+        if (Entry->FullDllName.Length > DllFullPath->MaximumLength) {
+                return STATUS_BUFFER_TOO_SMALL;
+        }
 
-	RtlCopyUnicodeString(DllFullPath, &Entry->FullDllName);
-	return STATUS_SUCCESS;
+        RtlCopyUnicodeString(DllFullPath, &Entry->FullDllName);
+        return STATUS_SUCCESS;
 }
 
 //
 // Find location of a DLL's init routine (i.e. DllMain).
 //
 NTSTATUS NTAPI KexLdrFindImageEntryPoint(
-	IN	PVOID	DllBase,
-	OUT	PPVOID	InitRoutine)
+        IN      PVOID   DllBase,
+        OUT     PPVOID  InitRoutine)
 {
-	PIMAGE_NT_HEADERS NtHeaders;
+        PIMAGE_NT_HEADERS NtHeaders;
 
-	ASSERT (DllBase != NULL);
-	ASSERT (InitRoutine != NULL);
+        ASSERT (DllBase != NULL);
+        ASSERT (InitRoutine != NULL);
 
-	if (!DllBase || !InitRoutine) {
-		return STATUS_INVALID_PARAMETER;
-	}
+        if (!DllBase || !InitRoutine) {
+                return STATUS_INVALID_PARAMETER;
+        }
 
-	*InitRoutine = NULL;
+        *InitRoutine = NULL;
 
-	NtHeaders = RtlImageNtHeader(DllBase);
-	ASSERT (NtHeaders != NULL);
+        NtHeaders = RtlImageNtHeader(DllBase);
+        ASSERT (NtHeaders != NULL);
 
-	if (!NtHeaders) {
-		return STATUS_INVALID_IMAGE_FORMAT;
-	}
+        if (!NtHeaders) {
+                return STATUS_INVALID_IMAGE_FORMAT;
+        }
 
-	if (KexRtlCurrentProcessBitness() == 64 &&
-		NtHeaders->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) {
+        if (KexRtlCurrentProcessBitness() == 64 &&
+                NtHeaders->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) {
 
-		// some .NET DLL or resource-only DLL
-		return STATUS_ENTRYPOINT_NOT_FOUND;
-	}
+                // some .NET DLL or resource-only DLL
+                return STATUS_ENTRYPOINT_NOT_FOUND;
+        }
 
-	if (NtHeaders->OptionalHeader.AddressOfEntryPoint == 0) {
-		// dll has no entry point
-		return STATUS_ENTRYPOINT_NOT_FOUND;
-	}
+        if (NtHeaders->OptionalHeader.AddressOfEntryPoint == 0) {
+                // dll has no entry point
+                return STATUS_ENTRYPOINT_NOT_FOUND;
+        }
 
-	*InitRoutine = RVA_TO_VA(DllBase, NtHeaders->OptionalHeader.AddressOfEntryPoint);
-	return STATUS_SUCCESS;
+        *InitRoutine = RVA_TO_VA(DllBase, NtHeaders->OptionalHeader.AddressOfEntryPoint);
+        return STATUS_SUCCESS;
 }
 
 //
@@ -165,77 +165,77 @@ NTSTATUS NTAPI KexLdrFindImageEntryPoint(
 // as it is far slower than LdrGetProcedureAddress.
 //
 NTSTATUS NTAPI KexLdrMiniGetProcedureAddress(
-	IN	PVOID	DllBase,
-	IN	PCSTR	ProcedureName,
-	OUT	PPVOID	ProcedureAddress)
+        IN      PVOID   DllBase,
+        IN      PCSTR   ProcedureName,
+        OUT     PPVOID  ProcedureAddress)
 {
-	PIMAGE_EXPORT_DIRECTORY ExportDirectory;
-	ULONG ExportDirectorySize;
-	PULONG NameRvas;
-	PULONG FunctionRvas;
-	PUSHORT NameOrdinals;
-	ULONG Index;
+        PIMAGE_EXPORT_DIRECTORY ExportDirectory;
+        ULONG ExportDirectorySize;
+        PULONG NameRvas;
+        PULONG FunctionRvas;
+        PUSHORT NameOrdinals;
+        ULONG Index;
 
-	ASSERT (DllBase != NULL);
-	ASSERT (ProcedureName != NULL);
-	ASSERT (ProcedureAddress != NULL);
+        ASSERT (DllBase != NULL);
+        ASSERT (ProcedureName != NULL);
+        ASSERT (ProcedureAddress != NULL);
 
-	if (!DllBase || !ProcedureName || !ProcedureAddress) {
-		return STATUS_INVALID_PARAMETER;
-	}
+        if (!DllBase || !ProcedureName || !ProcedureAddress) {
+                return STATUS_INVALID_PARAMETER;
+        }
 
-	*ProcedureAddress = NULL;
+        *ProcedureAddress = NULL;
 
-	ExportDirectory = (PIMAGE_EXPORT_DIRECTORY) RtlImageDirectoryEntryToData(
-		DllBase, 
-		TRUE, 
-		IMAGE_DIRECTORY_ENTRY_EXPORT, 
-		&ExportDirectorySize);
+        ExportDirectory = (PIMAGE_EXPORT_DIRECTORY) RtlImageDirectoryEntryToData(
+                DllBase, 
+                TRUE, 
+                IMAGE_DIRECTORY_ENTRY_EXPORT, 
+                &ExportDirectorySize);
 
-	ASSERT (ExportDirectory != NULL);
+        ASSERT (ExportDirectory != NULL);
 
-	if (!ExportDirectory) {
-		return STATUS_INVALID_IMAGE_FORMAT;
-	}
+        if (!ExportDirectory) {
+                return STATUS_INVALID_IMAGE_FORMAT;
+        }
 
-	NameRvas = (PULONG) RVA_TO_VA(DllBase, ExportDirectory->AddressOfNames);
-	FunctionRvas = (PULONG) RVA_TO_VA(DllBase, ExportDirectory->AddressOfFunctions);
-	NameOrdinals = (PUSHORT) RVA_TO_VA(DllBase, ExportDirectory->AddressOfNameOrdinals);
+        NameRvas = (PULONG) RVA_TO_VA(DllBase, ExportDirectory->AddressOfNames);
+        FunctionRvas = (PULONG) RVA_TO_VA(DllBase, ExportDirectory->AddressOfFunctions);
+        NameOrdinals = (PUSHORT) RVA_TO_VA(DllBase, ExportDirectory->AddressOfNameOrdinals);
 
-	for (Index = 0; Index < ExportDirectory->NumberOfNames; ++Index) {
-		PCSTR CurrentProcedureName;
+        for (Index = 0; Index < ExportDirectory->NumberOfNames; ++Index) {
+                PCSTR CurrentProcedureName;
 
-		CurrentProcedureName = (PCSTR) RVA_TO_VA(DllBase, NameRvas[Index]);
+                CurrentProcedureName = (PCSTR) RVA_TO_VA(DllBase, NameRvas[Index]);
 
-		if (StringEqualA(ProcedureName, CurrentProcedureName)) {
-			*ProcedureAddress = RVA_TO_VA(DllBase, FunctionRvas[NameOrdinals[Index]]);
-			return STATUS_SUCCESS;
-		}
-	}
+                if (StringEqualA(ProcedureName, CurrentProcedureName)) {
+                        *ProcedureAddress = RVA_TO_VA(DllBase, FunctionRvas[NameOrdinals[Index]]);
+                        return STATUS_SUCCESS;
+                }
+        }
 
-	return STATUS_ENTRYPOINT_NOT_FOUND;
+        return STATUS_ENTRYPOINT_NOT_FOUND;
 }
 
 //
 // Get the base address of NTDLL.
 //
 KEXAPI PVOID NTAPI KexLdrGetSystemDllBase(
-	VOID)
+        VOID)
 {
-	NTSTATUS Status;
-	UNICODE_STRING NtdllBaseName;
-	PVOID NtdllBaseAddress;
+        NTSTATUS Status;
+        UNICODE_STRING NtdllBaseName;
+        PVOID NtdllBaseAddress;
 
-	RtlInitConstantUnicodeString(&NtdllBaseName, L"ntdll.dll");
+        RtlInitConstantUnicodeString(&NtdllBaseName, L"ntdll.dll");
 
-	Status = LdrGetDllHandleByName(&NtdllBaseName, NULL, &NtdllBaseAddress);
-	ASSERT (NT_SUCCESS(Status));
+        Status = LdrGetDllHandleByName(&NtdllBaseName, NULL, &NtdllBaseAddress);
+        ASSERT (NT_SUCCESS(Status));
 
-	if (NT_SUCCESS(Status)) {
-		return NtdllBaseAddress;
-	} else {
-		return NULL;
-	}
+        if (NT_SUCCESS(Status)) {
+                return NtdllBaseAddress;
+        } else {
+                return NULL;
+        }
 }
 
 //
@@ -244,112 +244,112 @@ KEXAPI PVOID NTAPI KexLdrGetSystemDllBase(
 // 32-bit process, and 64-bit NTDLL for a 64-bit process.
 //
 KEXAPI PVOID NTAPI KexLdrGetRemoteSystemDllBase(
-	IN	HANDLE	ProcessHandle)
+        IN      HANDLE  ProcessHandle)
 {
-	NTSTATUS Status;
-	UNICODE_STRING NtdllPathFragment;
-	UNICODE_STRING NtdllBaseName;
-	ULONG_PTR NtdllBaseAddress;
-	PUNICODE_STRING MappedFileNameInformation;
-	ULONG MappedFileNameLength;
-	ULONG RemoteProcessBitness;
+        NTSTATUS Status;
+        UNICODE_STRING NtdllPathFragment;
+        UNICODE_STRING NtdllBaseName;
+        ULONG_PTR NtdllBaseAddress;
+        PUNICODE_STRING MappedFileNameInformation;
+        ULONG MappedFileNameLength;
+        ULONG RemoteProcessBitness;
 
-	RtlInitConstantUnicodeString(&NtdllBaseName, L"ntdll.dll");
-	
-	RemoteProcessBitness = KexRtlRemoteProcessBitness(ProcessHandle);
-	
-	//
-	// We can avoid scanning for NTDLL if we are the same bitness as the
-	// remote process, or if we are a WOW64 process
-	//
+        RtlInitConstantUnicodeString(&NtdllBaseName, L"ntdll.dll");
+        
+        RemoteProcessBitness = KexRtlRemoteProcessBitness(ProcessHandle);
+        
+        //
+        // We can avoid scanning for NTDLL if we are the same bitness as the
+        // remote process, or if we are a WOW64 process
+        //
 
-	if (KexRtlCurrentProcessBitness() == RemoteProcessBitness) {
-		ASSERT (KexData->SystemDllBase != NULL);
-		
-		return KexData->SystemDllBase;
-	} else if (KexRtlCurrentProcessBitness() != KexRtlOperatingSystemBitness()) {
-		ASSERT (KexRtlCurrentProcessBitness() == 32);
-		ASSERT (RemoteProcessBitness == 64);
-		ASSERT (KexData->NativeSystemDllBase != NULL);
+        if (KexRtlCurrentProcessBitness() == RemoteProcessBitness) {
+                ASSERT (KexData->SystemDllBase != NULL);
+                
+                return KexData->SystemDllBase;
+        } else if (KexRtlCurrentProcessBitness() != KexRtlOperatingSystemBitness()) {
+                ASSERT (KexRtlCurrentProcessBitness() == 32);
+                ASSERT (RemoteProcessBitness == 64);
+                ASSERT (KexData->NativeSystemDllBase != NULL);
 
-		return KexData->NativeSystemDllBase;
-	}
+                return KexData->NativeSystemDllBase;
+        }
 
-	//
-	// We must search for NTDLL if we are a 64 bit process looking for the
-	// WOW64 NTDLL.
-	//
+        //
+        // We must search for NTDLL if we are a 64 bit process looking for the
+        // WOW64 NTDLL.
+        //
 
-	ASSUME (KexRtlCurrentProcessBitness() == 64);
-	ASSUME (KexRtlOperatingSystemBitness() == 64);
-	ASSUME (RemoteProcessBitness == 32);
+        ASSUME (KexRtlCurrentProcessBitness() == 64);
+        ASSUME (KexRtlOperatingSystemBitness() == 64);
+        ASSUME (RemoteProcessBitness == 32);
 
-	MappedFileNameLength = 256;
-	MappedFileNameInformation = (PUNICODE_STRING) StackAlloc(BYTE, MappedFileNameLength);
+        MappedFileNameLength = 256;
+        MappedFileNameInformation = (PUNICODE_STRING) StackAlloc(BYTE, MappedFileNameLength);
 
-	RtlInitConstantUnicodeString(&NtdllPathFragment, L"syswow64\\ntdll.dll");
+        RtlInitConstantUnicodeString(&NtdllPathFragment, L"syswow64\\ntdll.dll");
 
-	for (NtdllBaseAddress = 0x7FFD0000; NtdllBaseAddress >= 0x70000000; NtdllBaseAddress -= 0x10000) {
-		MEMORY_BASIC_INFORMATION BasicInformation;
+        for (NtdllBaseAddress = 0x7FFD0000; NtdllBaseAddress >= 0x70000000; NtdllBaseAddress -= 0x10000) {
+                MEMORY_BASIC_INFORMATION BasicInformation;
 
-		Status = NtQueryVirtualMemory(
-			ProcessHandle,
-			(PVOID) NtdllBaseAddress,
-			MemoryMappedFilenameInformation,
-			MappedFileNameInformation,
-			MappedFileNameLength,
-			NULL);
+                Status = NtQueryVirtualMemory(
+                        ProcessHandle,
+                        (PVOID) NtdllBaseAddress,
+                        MemoryMappedFilenameInformation,
+                        MappedFileNameInformation,
+                        MappedFileNameLength,
+                        NULL);
 
-		if (!NT_SUCCESS(Status)) {
-			continue;
-		}
+                if (!NT_SUCCESS(Status)) {
+                        continue;
+                }
 
-		KexLogDebugEvent(
-			L"Found mapped file in remote process: %wZ",
-			MappedFileNameInformation);
+                KexLogDebugEvent(
+                        L"Found mapped file in remote process: %wZ",
+                        MappedFileNameInformation);
 
-		//
-		// Check if this memory-mapped image is NTDLL.
-		//
+                //
+                // Check if this memory-mapped image is NTDLL.
+                //
 
-		if (!KexRtlUnicodeStringEndsWith(MappedFileNameInformation, &NtdllPathFragment, TRUE)) {
-			continue;
-		}
+                if (!KexRtlUnicodeStringEndsWith(MappedFileNameInformation, &NtdllPathFragment, TRUE)) {
+                        continue;
+                }
 
-		//
-		// We will now confirm that this file is an image, and find
-		// the base address of this image file.
-		//
+                //
+                // We will now confirm that this file is an image, and find
+                // the base address of this image file.
+                //
 
-		Status = NtQueryVirtualMemory(
-			ProcessHandle,
-			(PVOID) NtdllBaseAddress,
-			MemoryBasicInformation,
-			&BasicInformation,
-			sizeof(BasicInformation),
-			NULL);
+                Status = NtQueryVirtualMemory(
+                        ProcessHandle,
+                        (PVOID) NtdllBaseAddress,
+                        MemoryBasicInformation,
+                        &BasicInformation,
+                        sizeof(BasicInformation),
+                        NULL);
 
-		ASSERT (NT_SUCCESS(Status));
+                ASSERT (NT_SUCCESS(Status));
 
-		if (!NT_SUCCESS(Status)) {
-			continue;
-		}
+                if (!NT_SUCCESS(Status)) {
+                        continue;
+                }
 
-		if (BasicInformation.Type != MEM_IMAGE) {
-			continue;
-		}
+                if (BasicInformation.Type != MEM_IMAGE) {
+                        continue;
+                }
 
-		NtdllBaseAddress = (ULONG_PTR) BasicInformation.AllocationBase;
+                NtdllBaseAddress = (ULONG_PTR) BasicInformation.AllocationBase;
 
-		return (PVOID) NtdllBaseAddress;
-	}
+                return (PVOID) NtdllBaseAddress;
+        }
 
-	//
-	// Could not find.
-	//
+        //
+        // Could not find.
+        //
 
-	ASSERT (FALSE);
-	return NULL;
+        ASSERT (FALSE);
+        return NULL;
 }
 
 //
@@ -358,101 +358,101 @@ KEXAPI PVOID NTAPI KexLdrGetRemoteSystemDllBase(
 // system, get the 64-bit NTDLL, and so on.
 //
 KEXAPI PVOID NTAPI KexLdrGetNativeSystemDllBase(
-	VOID)
+        VOID)
 {
-	NTSTATUS Status;
-	UNICODE_STRING NtdllPathFragment;
-	UNICODE_STRING NtdllBaseName;
-	ULONG_PTR NtdllBaseAddress;
-	PUNICODE_STRING MappedFileNameInformation;
-	ULONG MappedFileNameLength;
+        NTSTATUS Status;
+        UNICODE_STRING NtdllPathFragment;
+        UNICODE_STRING NtdllBaseName;
+        ULONG_PTR NtdllBaseAddress;
+        PUNICODE_STRING MappedFileNameInformation;
+        ULONG MappedFileNameLength;
 
-	//
-	// 64-bit NTDLL is mapped between 0x7FFD0000 and 0x70000000 on
-	// boundaries of 0x10000 (due to ASLR). This gives us 256
-	// possibilities we need to search for. To avoid this penalty,
-	// we will avoid performing the search if we could just get
-	// NTDLL's base address from the loader subsystem.
-	//
+        //
+        // 64-bit NTDLL is mapped between 0x7FFD0000 and 0x70000000 on
+        // boundaries of 0x10000 (due to ASLR). This gives us 256
+        // possibilities we need to search for. To avoid this penalty,
+        // we will avoid performing the search if we could just get
+        // NTDLL's base address from the loader subsystem.
+        //
 
-	RtlInitConstantUnicodeString(&NtdllBaseName, L"ntdll.dll");
+        RtlInitConstantUnicodeString(&NtdllBaseName, L"ntdll.dll");
 
-	if (KexRtlCurrentProcessBitness() == KexRtlOperatingSystemBitness()) {
-		Status = LdrGetDllHandleByName(&NtdllBaseName, NULL, (PPVOID) &NtdllBaseAddress);
-		ASSERT (NT_SUCCESS(Status));
-		return (PVOID) NtdllBaseAddress;
-	}
+        if (KexRtlCurrentProcessBitness() == KexRtlOperatingSystemBitness()) {
+                Status = LdrGetDllHandleByName(&NtdllBaseName, NULL, (PPVOID) &NtdllBaseAddress);
+                ASSERT (NT_SUCCESS(Status));
+                return (PVOID) NtdllBaseAddress;
+        }
 
-	ASSUME (KexRtlCurrentProcessBitness() == 32);
-	ASSUME (KexRtlOperatingSystemBitness() == 64);
+        ASSUME (KexRtlCurrentProcessBitness() == 32);
+        ASSUME (KexRtlOperatingSystemBitness() == 64);
 
-	//
-	// This is a 32-bit process running on a 64-bit operating system. We must
-	// search for the 64-bit NTDLL as described.
-	//
+        //
+        // This is a 32-bit process running on a 64-bit operating system. We must
+        // search for the 64-bit NTDLL as described.
+        //
 
-	MappedFileNameLength = 256;
-	MappedFileNameInformation = (PUNICODE_STRING) StackAlloc(BYTE, MappedFileNameLength);
-	RtlInitConstantUnicodeString(&NtdllPathFragment, L"system32\\ntdll.dll");
+        MappedFileNameLength = 256;
+        MappedFileNameInformation = (PUNICODE_STRING) StackAlloc(BYTE, MappedFileNameLength);
+        RtlInitConstantUnicodeString(&NtdllPathFragment, L"system32\\ntdll.dll");
 
-	for (NtdllBaseAddress = 0x7FFD0000; NtdllBaseAddress >= 0x70000000; NtdllBaseAddress -= 0x10000) {
-		MEMORY_BASIC_INFORMATION BasicInformation;
+        for (NtdllBaseAddress = 0x7FFD0000; NtdllBaseAddress >= 0x70000000; NtdllBaseAddress -= 0x10000) {
+                MEMORY_BASIC_INFORMATION BasicInformation;
 
-		Status = NtQueryVirtualMemory(
-			NtCurrentProcess(),
-			(PVOID) NtdllBaseAddress,
-			MemoryMappedFilenameInformation,
-			MappedFileNameInformation,
-			MappedFileNameLength,
-			NULL);
+                Status = NtQueryVirtualMemory(
+                        NtCurrentProcess(),
+                        (PVOID) NtdllBaseAddress,
+                        MemoryMappedFilenameInformation,
+                        MappedFileNameInformation,
+                        MappedFileNameLength,
+                        NULL);
 
-		if (!NT_SUCCESS(Status)) {
-			continue;
-		}
+                if (!NT_SUCCESS(Status)) {
+                        continue;
+                }
 
-		//
-		// Confirm that this memory-mapped image is in fact the native
-		// NTDLL inside the system32 directory.
-		//
+                //
+                // Confirm that this memory-mapped image is in fact the native
+                // NTDLL inside the system32 directory.
+                //
 
-		if (!KexRtlUnicodeStringEndsWith(MappedFileNameInformation, &NtdllPathFragment, TRUE)) {
-			continue;
-		}
+                if (!KexRtlUnicodeStringEndsWith(MappedFileNameInformation, &NtdllPathFragment, TRUE)) {
+                        continue;
+                }
 
-		//
-		// We now have a pointer to a memory mapped file.
-		// We will now determine whether this file is an image, and also
-		// the base address of this image file.
-		//
+                //
+                // We now have a pointer to a memory mapped file.
+                // We will now determine whether this file is an image, and also
+                // the base address of this image file.
+                //
 
-		Status = NtQueryVirtualMemory(
-			NtCurrentProcess(),
-			(PVOID) NtdllBaseAddress,
-			MemoryBasicInformation,
-			&BasicInformation,
-			sizeof(BasicInformation),
-			NULL);
+                Status = NtQueryVirtualMemory(
+                        NtCurrentProcess(),
+                        (PVOID) NtdllBaseAddress,
+                        MemoryBasicInformation,
+                        &BasicInformation,
+                        sizeof(BasicInformation),
+                        NULL);
 
-		ASSERT (NT_SUCCESS(Status));
+                ASSERT (NT_SUCCESS(Status));
 
-		if (!NT_SUCCESS(Status)) {
-			continue;
-		}
+                if (!NT_SUCCESS(Status)) {
+                        continue;
+                }
 
-		if (BasicInformation.Type != MEM_IMAGE) {
-			continue;
-		}
+                if (BasicInformation.Type != MEM_IMAGE) {
+                        continue;
+                }
 
-		NtdllBaseAddress = (ULONG_PTR) BasicInformation.AllocationBase;
-		return (PVOID) NtdllBaseAddress;
-	}
+                NtdllBaseAddress = (ULONG_PTR) BasicInformation.AllocationBase;
+                return (PVOID) NtdllBaseAddress;
+        }
 
-	//
-	// Could not find.
-	//
+        //
+        // Could not find.
+        //
 
-	ASSERT (FALSE);
-	return NULL;
+        ASSERT (FALSE);
+        return NULL;
 }
 
 //
@@ -461,91 +461,91 @@ KEXAPI PVOID NTAPI KexLdrGetNativeSystemDllBase(
 //
 
 KEXAPI NTSTATUS NTAPI KexLdrGetImageImportSection(
-	IN	PVOID	ImageBase,
-	OUT	PPVOID	ImportSectionBase,
-	OUT	PSIZE_T	ImportSectionSize)
+        IN      PVOID   ImageBase,
+        OUT     PPVOID  ImportSectionBase,
+        OUT     PSIZE_T ImportSectionSize)
 {
-	NTSTATUS Status;
-	PIMAGE_NT_HEADERS NtHeaders;
-	PIMAGE_FILE_HEADER CoffHeader;
-	PIMAGE_OPTIONAL_HEADER OptionalHeader;
-	PIMAGE_DATA_DIRECTORY ImportDirectory;
-	PIMAGE_IMPORT_DESCRIPTOR ImportDescriptor;
-	MEMORY_BASIC_INFORMATION BasicInformation;
+        NTSTATUS Status;
+        PIMAGE_NT_HEADERS NtHeaders;
+        PIMAGE_FILE_HEADER CoffHeader;
+        PIMAGE_OPTIONAL_HEADER OptionalHeader;
+        PIMAGE_DATA_DIRECTORY ImportDirectory;
+        PIMAGE_IMPORT_DESCRIPTOR ImportDescriptor;
+        MEMORY_BASIC_INFORMATION BasicInformation;
 
-	ASSERT (ImageBase != NULL);
-	ASSERT (ImportSectionBase != NULL);
-	ASSERT (ImportSectionSize != NULL);
+        ASSERT (ImageBase != NULL);
+        ASSERT (ImportSectionBase != NULL);
+        ASSERT (ImportSectionSize != NULL);
 
-	Status = RtlImageNtHeaderEx(
-		RTL_IMAGE_NT_HEADER_EX_FLAG_NO_RANGE_CHECK,
-		ImageBase,
-		0,
-		&NtHeaders);
+        Status = RtlImageNtHeaderEx(
+                RTL_IMAGE_NT_HEADER_EX_FLAG_NO_RANGE_CHECK,
+                ImageBase,
+                0,
+                &NtHeaders);
 
-	ASSERT (NT_SUCCESS(Status));
+        ASSERT (NT_SUCCESS(Status));
 
-	if (!NT_SUCCESS(Status)) {
-		KexLogErrorEvent(
-			L"Failed to retrieve the address of the image NT headers for the "
-			L"image at base: 0x%p\r\n\r\n"
-			L"NTSTATUS error code: %s",
-			ImageBase,
-			KexRtlNtStatusToString(Status));
+        if (!NT_SUCCESS(Status)) {
+                KexLogErrorEvent(
+                        L"Failed to retrieve the address of the image NT headers for the "
+                        L"image at base: 0x%p\r\n\r\n"
+                        L"NTSTATUS error code: %s",
+                        ImageBase,
+                        KexRtlNtStatusToString(Status));
 
-		return Status;
-	}
+                return Status;
+        }
 
-	CoffHeader = &NtHeaders->FileHeader;
-	OptionalHeader = &NtHeaders->OptionalHeader;
-	ImportDirectory = &OptionalHeader->DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
-	ImportDescriptor = (PIMAGE_IMPORT_DESCRIPTOR) RVA_TO_VA(ImageBase, ImportDirectory->VirtualAddress);
-	
-	if (ImportDescriptor->Name == 0) {
-		return STATUS_INVALID_IMAGE_FORMAT;
-	}
+        CoffHeader = &NtHeaders->FileHeader;
+        OptionalHeader = &NtHeaders->OptionalHeader;
+        ImportDirectory = &OptionalHeader->DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+        ImportDescriptor = (PIMAGE_IMPORT_DESCRIPTOR) RVA_TO_VA(ImageBase, ImportDirectory->VirtualAddress);
+        
+        if (ImportDescriptor->Name == 0) {
+                return STATUS_INVALID_IMAGE_FORMAT;
+        }
 
-	//
-	// ImportDescriptor now points to the first import descriptor.
-	// Use NtQueryVirtualMemory to find the size of the memory zone which contains
-	// all the import descriptors.
-	//
+        //
+        // ImportDescriptor now points to the first import descriptor.
+        // Use NtQueryVirtualMemory to find the size of the memory zone which contains
+        // all the import descriptors.
+        //
 
-	Status = NtQueryVirtualMemory(
-		NtCurrentProcess(),
-		RVA_TO_VA(ImageBase, ImportDescriptor->Name),
-		MemoryBasicInformation,
-		&BasicInformation,
-		sizeof(BasicInformation),
-		NULL);
+        Status = NtQueryVirtualMemory(
+                NtCurrentProcess(),
+                RVA_TO_VA(ImageBase, ImportDescriptor->Name),
+                MemoryBasicInformation,
+                &BasicInformation,
+                sizeof(BasicInformation),
+                NULL);
 
-	ASSERT (NT_SUCCESS(Status));
+        ASSERT (NT_SUCCESS(Status));
 
-	if (!NT_SUCCESS(Status)) {
-		return Status;
-	}
+        if (!NT_SUCCESS(Status)) {
+                return Status;
+        }
 
-	if (BasicInformation.Type != MEM_IMAGE) {
-		//
-		// Software (such as MacType versions 2025.01 and earlier) which modifies the
-		// import table (just like we do) may break VxKex-enabled applications. As a
-		// symptom of this, BasicInformation.Type will be equal to MEM_PRIVATE. In this
-		// case, we will consider that we have failed to find the import section.
-		//
-		// Failing here will allow us to show the user an error message rather than just
-		// crashing with an access violation later.
-		//
+        if (BasicInformation.Type != MEM_IMAGE) {
+                //
+                // Software (such as MacType versions 2025.01 and earlier) which modifies the
+                // import table (just like we do) may break VxKex-enabled applications. As a
+                // symptom of this, BasicInformation.Type will be equal to MEM_PRIVATE. In this
+                // case, we will consider that we have failed to find the import section.
+                //
+                // Failing here will allow us to show the user an error message rather than just
+                // crashing with an access violation later.
+                //
 
-		return STATUS_IMPORT_TABLE_TAMPERING_DETECTED;
-	}
+                return STATUS_IMPORT_TABLE_TAMPERING_DETECTED;
+        }
 
-	ASSERT (BasicInformation.State == MEM_COMMIT);
-	ASSERT (BasicInformation.Type == MEM_IMAGE);
+        ASSERT (BasicInformation.State == MEM_COMMIT);
+        ASSERT (BasicInformation.Type == MEM_IMAGE);
 
-	*ImportSectionBase = BasicInformation.BaseAddress;
-	*ImportSectionSize = BasicInformation.RegionSize;
+        *ImportSectionBase = BasicInformation.BaseAddress;
+        *ImportSectionSize = BasicInformation.RegionSize;
 
-	return STATUS_SUCCESS;
+        return STATUS_SUCCESS;
 }
 
 //
@@ -555,318 +555,385 @@ KEXAPI NTSTATUS NTAPI KexLdrGetImageImportSection(
 //
 // DllCharacteristics can be a combination of the following:
 //
-//   DLL_CHARACTERISTIC_IGNORE_CODE_AUTHZ_LEVEL	- equivalent to LOAD_IGNORE_CODE_AUTHZ_LEVEL
-//   DLL_CHARACTERISTIC_LOAD_AS_DATA			- equivalent to DONT_RESOLVE_DLL_REFERENCES
-//   DLL_CHARACTERISTIC_REQUIRE_SIGNATURE		- equivalent to LOAD_LIBRARY_REQUIRE_SIGNED_TARGET
+//   DLL_CHARACTERISTIC_IGNORE_CODE_AUTHZ_LEVEL - equivalent to LOAD_IGNORE_CODE_AUTHZ_LEVEL
+//   DLL_CHARACTERISTIC_LOAD_AS_DATA                    - equivalent to DONT_RESOLVE_DLL_REFERENCES
+//   DLL_CHARACTERISTIC_REQUIRE_SIGNATURE               - equivalent to LOAD_LIBRARY_REQUIRE_SIGNED_TARGET
 //
 KEXAPI NTSTATUS NTAPI KexLdrLoadDll(
-	IN	PCWSTR				DllPath OPTIONAL,
-	IN	PULONG				DllCharacteristicsIndirect OPTIONAL,
-	IN	PCUNICODE_STRING	DllName,
-	OUT	PPVOID				DllHandle)
+        IN      PCWSTR                          DllPath OPTIONAL,
+        IN      PULONG                          DllCharacteristicsIndirect OPTIONAL,
+        IN      PCUNICODE_STRING        DllName,
+        OUT     PPVOID                          DllHandle)
 {
-	NTSTATUS Status;
-	PCWSTR OriginalDllPath;
-	ULONG DllCharacteristics;
-	UNICODE_STRING RewrittenDll;
-	BOOLEAN ShouldRewrite;
+        NTSTATUS Status;
+        PCWSTR OriginalDllPath;
+        ULONG DllCharacteristics;
+        UNICODE_STRING RewrittenDll;
+        BOOLEAN ShouldRewrite;
 
-	ASSERT (VALID_UNICODE_STRING(DllName));
-	ASSERT (DllHandle != NULL);
+        ASSERT (VALID_UNICODE_STRING(DllName));
+        ASSERT (DllHandle != NULL);
 
-	OriginalDllPath = DllPath;
-	DllCharacteristics = DllCharacteristicsIndirect ? *DllCharacteristicsIndirect : 0;
+        OriginalDllPath = DllPath;
+        DllCharacteristics = DllCharacteristicsIndirect ? *DllCharacteristicsIndirect : 0;
 
-	//
-	// Very weird shit going on here, not sure why this is needed, but it is.
-	// This stuff was added in an update after Win7 SP1. If the least significant
-	// bit of DllPath is set, that means DllPath is actually a pointer to an array
-	// of 2 PCWSTRs. The first one is the regular DLL path and the 2nd one is an
-	// alternate path.
-	//
+        //
+        // Very weird shit going on here, not sure why this is needed, but it is.
+        // This stuff was added in an update after Win7 SP1. If the least significant
+        // bit of DllPath is set, that means DllPath is actually a pointer to an array
+        // of 2 PCWSTRs. The first one is the regular DLL path and the 2nd one is an
+        // alternate path.
+        //
 
-	if (DllPath && (((ULONG_PTR) DllPath) & 1)) {
-		ULONG_PTR DllPathPointer;
-		PPCWSTR DllPathIndirect;
+        if (DllPath && (((ULONG_PTR) DllPath) & 1)) {
+                ULONG_PTR DllPathPointer;
+                PPCWSTR DllPathIndirect;
 
-		DllPathPointer = (ULONG_PTR) DllPath;
-		DllPathPointer &= ~1;
-		DllPathIndirect = (PPCWSTR) DllPathPointer;
-		DllPath = *DllPathIndirect;
-	}
+                DllPathPointer = (ULONG_PTR) DllPath;
+                DllPathPointer &= ~1;
+                DllPathIndirect = (PPCWSTR) DllPathPointer;
+                DllPath = *DllPathIndirect;
+        }
 
-	if (KexCurrentTebExtension()->KexLdrShouldRewriteDll) {
-		// KxBase has asked us to rewrite DLL names.
-		ShouldRewrite = TRUE;
+        if (KexCurrentTebExtension()->KexLdrShouldRewriteDll) {
+                // KxBase has asked us to rewrite DLL names.
+                ShouldRewrite = TRUE;
 
-		// Clear KexLdrShouldRewriteDll flag so that dynamic DLL loads done
-		// from inside DllMains of Windows DLLs (user32 is one of those that
-		// does that, and it has caused crashes) do not get rewrite enabled
-		KexCurrentTebExtension()->KexLdrShouldRewriteDll = FALSE;
-	} else {
-		ShouldRewrite = FALSE;
-	}
+                // Clear KexLdrShouldRewriteDll flag so that dynamic DLL loads done
+                // from inside DllMains of Windows DLLs (user32 is one of those that
+                // does that, and it has caused crashes) do not get rewrite enabled
+                KexCurrentTebExtension()->KexLdrShouldRewriteDll = FALSE;
+        } else {
+                ShouldRewrite = FALSE;
+        }
 
-	if (DllName->Length == 0) {
-		goto BailOut;
-	}
+        if (DllName->Length == 0) {
+                goto BailOut;
+        }
 
-	if (DllCharacteristics & DLL_CHARACTERISTIC_LOAD_AS_DATA) {
-		// They are probably trying to get resources or something out of
-		// the DLL.
-		goto BailOut;
-	}
+        if (DllCharacteristics & DLL_CHARACTERISTIC_LOAD_AS_DATA) {
+                // They are probably trying to get resources or something out of
+                // the DLL.
+                goto BailOut;
+        }
 
-	if (!ShouldRewrite && !AshModuleIsDynamicRewriteExemptedModule(ReturnAddress())) {
-		// An app (e.g. Thunderbird) has called LdrLoadDll directly.
-		ShouldRewrite = TRUE;
-	}
+        if (!ShouldRewrite && !AshModuleIsDynamicRewriteExemptedModule(ReturnAddress())) {
+                // An app (e.g. Thunderbird) has called LdrLoadDll directly.
+                ShouldRewrite = TRUE;
+        }
 
-	if (!ShouldRewrite) {
-		// Skip past DLL rewriting.
-		goto BailOut;
-	}
+        if (!ShouldRewrite) {
+                // Skip past DLL rewriting.
+                goto BailOut;
+        }
 
-	//
-	// Try to rewrite the DLL name or path.
-	//
+        //
+        // Try to rewrite the DLL name or path.
+        //
 
-	RtlInitEmptyUnicodeStringFromTeb(&RewrittenDll);
+        RtlInitEmptyUnicodeStringFromTeb(&RewrittenDll);
 
-	Status = KexRewriteDllPath(DllName, &RewrittenDll);
+        Status = KexRewriteDllPath(DllName, &RewrittenDll);
 
-	ASSERT (NT_SUCCESS(Status) ||
-			Status == STATUS_STRING_MAPPER_ENTRY_NOT_FOUND ||
-			Status == STATUS_DLL_NOT_IN_SYSTEM_ROOT);
+        ASSERT (NT_SUCCESS(Status) ||
+                        Status == STATUS_STRING_MAPPER_ENTRY_NOT_FOUND ||
+                        Status == STATUS_DLL_NOT_IN_SYSTEM_ROOT);
 
-	if (!NT_SUCCESS(Status)) {
-		goto BailOut;
-	}
+        if (!NT_SUCCESS(Status)) {
+                goto BailOut;
+        }
 
-	//
-	// We've successfully rewritten the DLL name.
-	// Set the DLL search path to the default (NULL).
-	// Remove any problematic DLL characteristics.
-	//
+        //
+        // We've successfully rewritten the DLL name.
+        // Set the DLL search path to the default (NULL).
+        // Remove any problematic DLL characteristics.
+        //
 
-	DllName = &RewrittenDll;
-	DllPath = NULL;
-	DllCharacteristics &= ~DLL_CHARACTERISTIC_REQUIRE_SIGNATURE;
-	DllCharacteristicsIndirect = &DllCharacteristics;
+        DllName = &RewrittenDll;
+        DllPath = NULL;
+        DllCharacteristics &= ~DLL_CHARACTERISTIC_REQUIRE_SIGNATURE;
+        DllCharacteristicsIndirect = &DllCharacteristics;
 
 BailOut:
-	if (DllPath) {
-		PWSTR NewDllPathBuffer;
-		SIZE_T NewDllPathCch;
-		UNICODE_STRING NewDllPath;
+        if (DllPath) {
+                PWSTR NewDllPathBuffer;
+                SIZE_T NewDllPathCch;
+                UNICODE_STRING NewDllPath;
 
-		//
-		// Prepend Kex3264Dir in front of the original DLL path.
-		//
+                //
+                // Prepend Kex3264Dir in front of the original DLL path.
+                //
 
-		NewDllPathCch = wcslen(DllPath) + KexRtlUnicodeStringCch(&KexData->Kex3264DirPath) + 1;
-		NewDllPathBuffer = StackAlloc(WCHAR, NewDllPathCch);
-		RtlInitEmptyUnicodeString(&NewDllPath, NewDllPathBuffer, NewDllPathCch * sizeof(WCHAR));
+                NewDllPathCch = wcslen(DllPath) + KexRtlUnicodeStringCch(&KexData->Kex3264DirPath) + 1;
+                NewDllPathBuffer = StackAlloc(WCHAR, NewDllPathCch);
+                RtlInitEmptyUnicodeString(&NewDllPath, NewDllPathBuffer, NewDllPathCch * sizeof(WCHAR));
 
-		RtlCopyUnicodeString(&NewDllPath, &KexData->Kex3264DirPath);
-		RtlAppendUnicodeToString(&NewDllPath, DllPath);
+                RtlCopyUnicodeString(&NewDllPath, &KexData->Kex3264DirPath);
+                RtlAppendUnicodeToString(&NewDllPath, DllPath);
 
-		KexRtlNullTerminateUnicodeString(&NewDllPath);
-		DllPath = NewDllPath.Buffer;
+                KexRtlNullTerminateUnicodeString(&NewDllPath);
+                DllPath = NewDllPath.Buffer;
 
-		ASSERT (((ULONG_PTR) DllPath & 1) == 0);
-	}
+                ASSERT (((ULONG_PTR) DllPath & 1) == 0);
+        }
 
-	Status = LdrLoadDll(
-		DllPath,
-		DllCharacteristicsIndirect,
-		DllName,
-		DllHandle);
+        Status = LdrLoadDll(
+                DllPath,
+                DllCharacteristicsIndirect,
+                DllName,
+                DllHandle);
 
-	if (!NT_SUCCESS(Status)) {
-		//
-		// Use Detail severity when the call originates from a non-rewritten module.
-		// Use Warning severity when the call originates from a module for which we
-		// have rewritten imports (i.e. target application's modules).
-		//
+        if (!NT_SUCCESS(Status) && !ShouldRewrite) {
+                //
+                // 0025: the load may have failed only because the name never
+                // went through the DLL rewrite subsystem. The per-thread
+                // rewrite flag only covers LoadLibrary calls which entered
+                // through KxBase's Ext_ shims, and it is consumed by the
+                // first Ldr* call made inside a single LoadLibrary, so a name
+                // which is in the redirect table can still arrive here
+                // unrewritten. This matters most for the Windows 8 apiset
+                // stub files which do not exist on Windows 7 at all: the only
+                // thing which can satisfy
+                // LoadLibrary(L"api-ms-win-core-fibers-l1-1-1") on this system
+                // is its redirect (api-ms-win-core-fibers -> kxbase), which
+                // Rust programs (rscode among them) resolve when they set up
+                // thread-local storage.
+                //
+                // The retry is a no-op for every name without a redirect
+                // entry (the mapper returns ENTRY_NOT_FOUND and the original
+                // failure stands), and it never runs for a name which was
+                // already rewritten in this call (ShouldRewrite is true),
+                // which also keeps the two TEB-allocated rewrite strings
+                // from aliasing each other.
+                //
 
-		KexLogEvent(
-			ShouldRewrite ? LogSeverityWarning : LogSeverityDetail,
-			L"Failed to dynamically load %wZ.\r\n\r\n"
-			L"DllPath:            \"%s\"\r\n"
-			L"DllCharacteristics: 0x%08lx\r\n"
-			L"NTSTATUS error code: %s (0x%08lx)",
-			DllName,
-			DllPath,
-			DllCharacteristics,
-			KexRtlNtStatusToString(Status), Status);
-	}
+                NTSTATUS RetryStatus;
+                UNICODE_STRING RewrittenDllOnFailure;
 
-	return Status;
+                RtlInitEmptyUnicodeStringFromTeb(&RewrittenDllOnFailure);
+
+                RetryStatus = KexRewriteDllPath(DllName, &RewrittenDllOnFailure);
+
+                ASSERT (NT_SUCCESS(RetryStatus) ||
+                        RetryStatus == STATUS_STRING_MAPPER_ENTRY_NOT_FOUND ||
+                        RetryStatus == STATUS_DLL_NOT_IN_SYSTEM_ROOT);
+
+                if (NT_SUCCESS(RetryStatus)) {
+                        //
+                        // Load the rewritten name through the default loader
+                        // search path (which begins with the Kex3264Dir, so
+                        // the VxKex DLLs are found), and with the signature
+                        // requirement cleared, exactly like the first-load
+                        // rewrite path above does.
+                        //
+
+                        DllCharacteristics &= ~DLL_CHARACTERISTIC_REQUIRE_SIGNATURE;
+                        DllCharacteristicsIndirect = &DllCharacteristics;
+
+                        RetryStatus = LdrLoadDll(
+                                NULL,
+                                DllCharacteristicsIndirect,
+                                &RewrittenDllOnFailure,
+                                DllHandle);
+
+                        if (NT_SUCCESS(RetryStatus)) {
+                                KexLogInformationEvent(
+                                        L"Dynamically loaded %wZ as %wZ after the direct load failed.\r\n\r\n"
+                                        L"The load was retried through the DLL rewrite subsystem, because "
+                                        L"a dynamic DLL load can reach the loader without its name having "
+                                        L"been put through it (0025).",
+                                        DllName,
+                                        &RewrittenDllOnFailure);
+
+                                return RetryStatus;
+                        }
+                }
+        }
+
+        if (!NT_SUCCESS(Status)) {
+                //
+                // Use Detail severity when the call originates from a non-rewritten module.
+                // Use Warning severity when the call originates from a module for which we
+                // have rewritten imports (i.e. target application's modules).
+                //
+
+                KexLogEvent(
+                        ShouldRewrite ? LogSeverityWarning : LogSeverityDetail,
+                        L"Failed to dynamically load %wZ.\r\n\r\n"
+                        L"DllPath:            \"%s\"\r\n"
+                        L"DllCharacteristics: 0x%08lx\r\n"
+                        L"NTSTATUS error code: %s (0x%08lx)",
+                        DllName,
+                        DllPath,
+                        DllCharacteristics,
+                        KexRtlNtStatusToString(Status), Status);
+        }
+
+        return Status;
 }
 
 KEXAPI NTSTATUS NTAPI KexLdrGetDllHandleEx(
-	IN	ULONG				Flags,
-	IN	PCWSTR				DllPath OPTIONAL,
-	IN	PULONG				DllCharacteristics OPTIONAL,
-	IN	PCUNICODE_STRING	DllName,
-	OUT	PPVOID				DllHandle)
+        IN      ULONG                           Flags,
+        IN      PCWSTR                          DllPath OPTIONAL,
+        IN      PULONG                          DllCharacteristics OPTIONAL,
+        IN      PCUNICODE_STRING        DllName,
+        OUT     PPVOID                          DllHandle)
 {
-	NTSTATUS Status;
-	UNICODE_STRING RewrittenDll;
-	BOOLEAN ShouldRewrite;
+        NTSTATUS Status;
+        UNICODE_STRING RewrittenDll;
+        BOOLEAN ShouldRewrite;
 
-	ASSERT (VALID_UNICODE_STRING(DllName));
+        ASSERT (VALID_UNICODE_STRING(DllName));
 
-	if (KexCurrentTebExtension()->KexLdrShouldRewriteDll) {
-		// KxBase has asked us to rewrite the DLL
-		ShouldRewrite = TRUE;
-		KexCurrentTebExtension()->KexLdrShouldRewriteDll = FALSE;
-	} else {
-		ShouldRewrite = FALSE;
-	}
+        if (KexCurrentTebExtension()->KexLdrShouldRewriteDll) {
+                // KxBase has asked us to rewrite the DLL
+                ShouldRewrite = TRUE;
+                KexCurrentTebExtension()->KexLdrShouldRewriteDll = FALSE;
+        } else {
+                ShouldRewrite = FALSE;
+        }
 
-	if (DllName->Length == 0) {
-		goto BailOut;
-	}
+        if (DllName->Length == 0) {
+                goto BailOut;
+        }
 
-	if (!ShouldRewrite && !AshModuleIsDynamicRewriteExemptedModule(ReturnAddress())) {
-		// An app called LdrGetDllHandle(Ex) directly
-		ShouldRewrite = TRUE;
-	}
+        if (!ShouldRewrite && !AshModuleIsDynamicRewriteExemptedModule(ReturnAddress())) {
+                // An app called LdrGetDllHandle(Ex) directly
+                ShouldRewrite = TRUE;
+        }
 
-	if (!ShouldRewrite) {
-		goto BailOut;
-	}
+        if (!ShouldRewrite) {
+                goto BailOut;
+        }
 
-	//
-	// Try to rewrite DLL.
-	//
+        //
+        // Try to rewrite DLL.
+        //
 
-	RtlInitEmptyUnicodeStringFromTeb(&RewrittenDll);
+        RtlInitEmptyUnicodeStringFromTeb(&RewrittenDll);
 
-	Status = KexRewriteDllPath(DllName, &RewrittenDll);
+        Status = KexRewriteDllPath(DllName, &RewrittenDll);
 
-	ASSERT (NT_SUCCESS(Status) ||
-			Status == STATUS_STRING_MAPPER_ENTRY_NOT_FOUND ||
-			Status == STATUS_DLL_NOT_IN_SYSTEM_ROOT);
+        ASSERT (NT_SUCCESS(Status) ||
+                        Status == STATUS_STRING_MAPPER_ENTRY_NOT_FOUND ||
+                        Status == STATUS_DLL_NOT_IN_SYSTEM_ROOT);
 
-	if (!NT_SUCCESS(Status)) {
-		goto BailOut;
-	}
+        if (!NT_SUCCESS(Status)) {
+                goto BailOut;
+        }
 
-	//
-	// The DLL was rewritten.
-	//
+        //
+        // The DLL was rewritten.
+        //
 
-	DllPath = NULL;
-	DllCharacteristics = NULL;
-	DllName = &RewrittenDll;
+        DllPath = NULL;
+        DllCharacteristics = NULL;
+        DllName = &RewrittenDll;
 
 BailOut:
-	return LdrGetDllHandleEx(
-		Flags,
-		DllPath,
-		DllCharacteristics,
-		DllName,
-		DllHandle);
+        return LdrGetDllHandleEx(
+                Flags,
+                DllPath,
+                DllCharacteristics,
+                DllName,
+                DllHandle);
 }
 
 KEXAPI NTSTATUS NTAPI KexLdrGetDllHandle(
-	IN	PCWSTR				DllPath OPTIONAL,
-	IN	PULONG				DllCharacteristics OPTIONAL,
-	IN	PCUNICODE_STRING	DllName,
-	OUT	PPVOID				DllHandle)
+        IN      PCWSTR                          DllPath OPTIONAL,
+        IN      PULONG                          DllCharacteristics OPTIONAL,
+        IN      PCUNICODE_STRING        DllName,
+        OUT     PPVOID                          DllHandle)
 {
-	return KexLdrGetDllHandleEx(
-		LDR_GET_DLL_HANDLE_EX_UNCHANGED_REFCOUNT,
-		DllPath,
-		DllCharacteristics,
-		DllName,
-		DllHandle);
+        return KexLdrGetDllHandleEx(
+                LDR_GET_DLL_HANDLE_EX_UNCHANGED_REFCOUNT,
+                DllPath,
+                DllCharacteristics,
+                DllName,
+                DllHandle);
 }
 
 KEXAPI NTSTATUS NTAPI KexLdrGetProcedureAddressEx(
-	IN	PVOID				DllHandle,
-	IN	PCANSI_STRING		ProcedureName OPTIONAL,
-	IN	ULONG				ProcedureNumber OPTIONAL,
-	OUT	PPVOID				ProcedureAddress,
-	IN	ULONG				Flags)
+        IN      PVOID                           DllHandle,
+        IN      PCANSI_STRING           ProcedureName OPTIONAL,
+        IN      ULONG                           ProcedureNumber OPTIONAL,
+        OUT     PPVOID                          ProcedureAddress,
+        IN      ULONG                           Flags)
 {
-	NTSTATUS Status;
-	
-	Status = LdrGetProcedureAddressEx(
-		DllHandle,
-		ProcedureName,
-		ProcedureNumber,
-		ProcedureAddress,
-		Flags);
+        NTSTATUS Status;
+        
+        Status = LdrGetProcedureAddressEx(
+                DllHandle,
+                ProcedureName,
+                ProcedureNumber,
+                ProcedureAddress,
+                Flags);
 
-	if (!NT_SUCCESS(Status)) {
-		NTSTATUS Status2;
-		UNICODE_STRING FullDllName;
-		UNICODE_STRING BaseDllName;
+        if (!NT_SUCCESS(Status)) {
+                NTSTATUS Status2;
+                UNICODE_STRING FullDllName;
+                UNICODE_STRING BaseDllName;
 
-		RtlInitEmptyUnicodeStringFromTeb(&FullDllName);
-		Status2 = KexLdrGetDllFullName(DllHandle, &FullDllName);
-		ASSERT (NT_SUCCESS(Status2));
+                RtlInitEmptyUnicodeStringFromTeb(&FullDllName);
+                Status2 = KexLdrGetDllFullName(DllHandle, &FullDllName);
+                ASSERT (NT_SUCCESS(Status2));
 
-		if (!NT_SUCCESS(Status2)) {
-			RtlInitConstantUnicodeString(&FullDllName, L"(unknown)");
-		}
+                if (!NT_SUCCESS(Status2)) {
+                        RtlInitConstantUnicodeString(&FullDllName, L"(unknown)");
+                }
 
-		Status2 = KexRtlPathFindFileName(&FullDllName, &BaseDllName);
-		ASSERT (NT_SUCCESS(Status2));
+                Status2 = KexRtlPathFindFileName(&FullDllName, &BaseDllName);
+                ASSERT (NT_SUCCESS(Status2));
 
-		if (!NT_SUCCESS(Status2)) {
-			RtlInitConstantUnicodeString(&BaseDllName, L"(unknown)");
-		}
+                if (!NT_SUCCESS(Status2)) {
+                        RtlInitConstantUnicodeString(&BaseDllName, L"(unknown)");
+                }
 
-		//
-		// The export may be one of the Windows 8+ APIs for which VxKex
-		// keeps a harmless stub (stubapi.c). This is attempted before the
-		// failure is logged, because a served stub means the resolution
-		// succeeds and the caller takes its fallback path without any
-		// warning-worthy failure having occurred.
-		//
+                //
+                // The export may be one of the Windows 8+ APIs for which VxKex
+                // keeps a harmless stub (stubapi.c). This is attempted before the
+                // failure is logged, because a served stub means the resolution
+                // succeeds and the caller takes its fallback path without any
+                // warning-worthy failure having occurred.
+                //
 
-		Status2 = KexLdrTryServeW8ExportStub(
-			&BaseDllName,
-			ProcedureName,
-			ProcedureAddress);
+                Status2 = KexLdrTryServeW8ExportStub(
+                        &BaseDllName,
+                        ProcedureName,
+                        ProcedureAddress);
 
-		if (NT_SUCCESS(Status2)) {
-			return Status2;
-		}
+                if (NT_SUCCESS(Status2)) {
+                        return Status2;
+                }
 
-		KexLogWarningEvent(
-			L"Failed to resolve %hZ (#%lu) from %wZ\r\n\r\n"
-			L"DLL base address:     0x%p\r\n"
-			L"Full path to the DLL: %wZ\r\n"
-			L"Flags:                0x%08lx\r\n"
-			L"NTSTATUS error code:  %s (0x%08lx)",
-			ProcedureName,
-			ProcedureNumber,
-			&BaseDllName,
-			DllHandle,
-			&FullDllName,
-			Flags,
-			KexRtlNtStatusToString(Status), Status);
-	}
+                KexLogWarningEvent(
+                        L"Failed to resolve %hZ (#%lu) from %wZ\r\n\r\n"
+                        L"DLL base address:     0x%p\r\n"
+                        L"Full path to the DLL: %wZ\r\n"
+                        L"Flags:                0x%08lx\r\n"
+                        L"NTSTATUS error code:  %s (0x%08lx)",
+                        ProcedureName,
+                        ProcedureNumber,
+                        &BaseDllName,
+                        DllHandle,
+                        &FullDllName,
+                        Flags,
+                        KexRtlNtStatusToString(Status), Status);
+        }
 
-	return Status;
+        return Status;
 }
 
 KEXAPI NTSTATUS NTAPI KexLdrGetProcedureAddress(
-	IN	PVOID				DllHandle,
-	IN	PCANSI_STRING		ProcedureName OPTIONAL,
-	IN	ULONG				ProcedureNumber OPTIONAL,
-	OUT	PPVOID				ProcedureAddress)
+        IN      PVOID                           DllHandle,
+        IN      PCANSI_STRING           ProcedureName OPTIONAL,
+        IN      ULONG                           ProcedureNumber OPTIONAL,
+        OUT     PPVOID                          ProcedureAddress)
 {
-	return KexLdrGetProcedureAddressEx(
-		DllHandle,
-		ProcedureName,
-		ProcedureNumber,
-		ProcedureAddress,
-		0);
+        return KexLdrGetProcedureAddressEx(
+                DllHandle,
+                ProcedureName,
+                ProcedureNumber,
+                ProcedureAddress,
+                0);
 }

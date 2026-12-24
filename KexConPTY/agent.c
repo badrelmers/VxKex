@@ -38,7 +38,7 @@
 //
 // Author:
 //
-//     vxiiduu (12-Dec-2026)
+//     badrelmers (12-Dec-2026)
 //
 // Environment:
 //
@@ -46,7 +46,7 @@
 //
 // Revision History:
 //
-//     vxiiduu              12-Dec-2026  Initial creation.
+//     badrelmers              12-Dec-2026  Initial creation.
 //     badrelmers              24-Dec-2026  0024: terminate the console's
 //                                       client processes on every
 //                                       session-end path, so the shell

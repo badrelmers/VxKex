@@ -220,21 +220,22 @@ instrumentation which the remaining failures need.
 
 ## Verifying the deployed build is current
 
-The build number is **1.2.3.2389** as of patch 0015 (2388 for 0014, 2387
-for 0013, 2386 for 0012, 2385 for 0011; 2384 before that). After
+The build number is **1.2.3.2390** as of patch 0025 (2389 before that,
+the number having been bumped out-of-tree on the build machine; 2387 for
+0013, 2386 for 0012, 2385 for 0011; 2384 before that). After
 redeploying:
 
 1. VxlView's first line for every application must read
-   `The VxKex version is 1.2.3.2389 (Debug)`. A log still showing an
+   `The VxKex version is 1.2.3.2390 (Debug)`. A log still showing an
    older number is running stale DLLs.
 2. **Every** application log must contain the line
    `KxDx build marker: VxKex 1.2.3.2389 + win7-fixes patch 0015 ...`
    as soon as kxdx.dll is loaded. This line is printed by kxdx.dll
    itself, so it proves the freshness of that one DLL no matter what the
-   rest of the deployment is: a log which shows 1.2.3.2389 in the KexDll
+   rest of the deployment is: a log which shows the new number in the KexDll
    banner but no "KxDx build marker" line is mixing an old kxdx.dll
    into a new install (exactly the failure mode of the log15 round).
-3. A WER APPCRASH fault module must report version `1.2.3.2389`.
+3. A WER APPCRASH fault module must report version `1.2.3.2390`.
 4. Check the **file version of every DLL you care about** in
    `D:\Program Files\VxKex\Kex64` (kxdx.dll, kxuser.dll, ...), not
    just one of them: an in-use DLL can silently stay behind during an
@@ -629,3 +630,41 @@ static import which the loader resolves before any rscode code runs.
    the agent's output stream then demonstrably carries the scrolls, and
    that would be an upstream Zed issue to file (test the same KexConPTY
    stream against another terminal to prove it).
+
+
+## Testing after patch 0025 (rscode APIs, phantom scrollback, GUI long paths)
+
+Build and redeploy, per component:
+
+- **KexDll** (kexldr.c, stubapi.c): `KexDLL.dll` in Kex64.
+- **KxBase** (synch.c, kxbase.def): `kxbase.DLL` in Kex64.
+- **KexConPTY** (vtoutput.c): `KexConPTY.exe`.
+- **KexCfg + KxCfgHlp** (cmdline.c, elevate.c): `KexCfg.exe` and
+  `KxCfgHlp.dll`. The property sheet runs inside explorer.exe and loads
+  KxCfgHlp.dll, so restart explorer (or re-log-on) after copying these,
+  or the old code is still in memory and the GUI test below will use it.
+
+Then:
+
+1. **Terminal (Zed)**: run a burst of output (`dir /s`, `Get-Process`).
+   The scrollback must grow by roughly the number of scrolled rows - not
+   hundreds of blank lines. Leave the shell sitting idle at a blank
+   prompt for a minute: the scrollbar must NOT creep upward while
+   nothing happens. Scroll up: what you scroll through must be real
+   history. Type at the bottom: the echo must appear within a poll
+   (~10 ms), including after scrolling back down.
+2. **rscode**: run it. The VxKex log must show the 0025 marker
+   `Dynamically loaded api-ms-win-core-fibers-l1-1-1 as kxbase after the
+   direct load failed`, and no more `InitializeCriticalSectionEx`
+   warnings. If rscode still fails, note the exact text of the
+   missing-API message and send the VxKex logs of its child processes
+   (the extension host runs on Bun; every child writes its own .vxl) -
+   that identifies the next entry point.
+3. **GUI enable with a long path**: right-click an application with a
+   path of 100-250 characters -> Properties -> the VxKex page -> check
+   "Use VxKex" -> OK. The IFEO key must appear immediately (the key is
+   named after the exe's base name; its `FilterFullPath` value must hold
+   the full long path). The same must now work from KexCfg's Add button.
+   The `KexCfgTask-*.dat` file which briefly appears in `%TEMP%` must be
+   gone after the task runs. Short paths and the CLI must keep working
+   exactly as before.

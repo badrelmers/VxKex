@@ -32,6 +32,7 @@ The series so far:
 | 0022 | `0022-kxbase-conpty-client-stdhandles-fix.patch` | The PowerShell 5.1 CLR20r3 fix (terminal shells): `ConptySpawnClientProcess` clears `STARTF_USESTDHANDLES` when the terminal front end (alacritty / Windows Terminal / node-pty) left the std handles NULL, so the client's console supplies real std handles |
 | 0023 | `0023-kxuser-uxtheme-openthemedatafordpi.patch` | rscode (Electron): the `uxtheme.dll` import is rewritten to `kxuser`, which forwards the whole pre-Win10 uxtheme export set to the real DLL and implements `OpenThemeDataForDpi` (Windows 10 1607) on top of `OpenThemeData` |
 | 0024 | `0024-kexconpty-scrollback-client-termination.patch` | The Zed terminal scrollback fix - `VtDetectAndEmitScroll` compared rows past the end of the grid for every shift above one row, so output bursts never scrolled the terminal; scrolls are now emitted as linefeeds on the bottom row. Plus: the ConPTY agent terminates the console's client processes when the terminal goes away, so shells no longer outlive Zed |
+| 0025 | `0025-rscode-apisets-scroll-direction-gui-path.patch` | rscode round 2: `InitializeCriticalSectionEx` is served (stubapi.c real implementation + KxBase export) and a failed dynamic DLL load is retried through the redirect table (`api-ms-win-core-fibers-l1-1-1` -> kxbase, which Rust loads for thread-local storage). ConPTY: the 0024 scroll detection compared the row pairs in the wrong direction, so blank screens pushed one phantom scroll line into the scrollback every 10 ms poll while real scrolls were missed - the comparison now checks the rows a scroll actually makes equal and is skipped when the grid did not change. GUI: the elevation task's argument length limit silently dropped long program paths - the full KexCfg arguments now travel through a temp file (`/SCHTASKFILE`). The KexConPTY file headers are re-attributed to badrelmers; version 1.2.3.2390 |
 
 Each patch applies on top of the previous one, in the numbered order.
 
@@ -1308,3 +1309,149 @@ terminal app - and now the agent does the same here.
 4 files changed: `KexConPTY\agent.c`, `KexConPTY\vtinput.c`,
 `KexConPTY\vtoutput.c`, `KexConPTY\conptyag.h` (plus this changelog and
 the readme, delivered with this patch).
+
+
+## Patch 0025 - rscode's missing APIs, the phantom scrollback, the GUI's long-path silence
+
+The log28 round carried three reports; each one is a defect on our side, and
+all three are fixed here. (One correction to the record first: rscode is
+not an Electron application. It is VS Code's workbench rebuilt in Rust on
+GPUI - the same UI framework Zed uses - so its failure pattern is
+Rust-std shaped: fiber-local storage, critical sections and the std
+backtrace printer, not Chromium imports.)
+
+### rscode round 2 (the log28 entries)
+
+After 0023 got rscode past OpenThemeDataForDpi, the new log ends with a
+21-frame stack walk and no window. Three distinct gaps show in it:
+
+1. `Failed to resolve InitializeCriticalSectionEx (#0) from
+   api-ms-win-core-synch-l1-2-0.DLL` (STATUS_ENTRYPOINT_NOT_FOUND). The
+   machine has a real `api-ms-win-core-synch-l1-2-0.dll` file in system32
+   - the Visual C++ 2013+ redistributables leave one there - and its
+   InitializeCriticalSectionEx forwarder resolves against the Windows 8
+   DLL set, which does not carry the export on Windows 7. Rust resolves
+   it dynamically before creating its locks. Two covers: the stub table in
+   KexDll/stubapi.c now serves a REAL implementation (not a benign
+   failure) for both `api-ms-win-core-synch-l1-2-0.dll` and `kxbase.dll`
+   lookups - RtlInitializeCriticalSectionAndSpinCount performs the same
+   initialization, and the Windows 8 Flags parameter (debug-info
+   suppression, dynamic spin) has no observable effect on a Windows 7
+   critical section; and KxBase itself now exports
+   `InitializeCriticalSectionEx = Ext_InitializeCriticalSectionEx`
+   (synch.c, kxbase.def) so redirected lookups through a KxBase handle
+   resolve too - the exact precedent of FlsGetValue2 in 0007.
+
+2. `Failed to dynamically load api-ms-win-core-fibers-l1-1-1` (twice).
+   The name never went through the DLL rewrite subsystem: the per-thread
+   rewrite flag only covers LoadLibrary calls which enter through KxBase's
+   Ext_ shims, and it is consumed by the FIRST Ldr* call made inside a
+   single LoadLibrary, so the fibers apiset name reached the loader
+   unrewritten, and the file - which does not exist on Windows 7 at all -
+   failed to load. Rust programs load exactly this DLL when they set up
+   thread-local storage. KexLdrLoadDll now retries the load through the
+   redirect table when the direct load failed: the fibers apiset
+   redirects to kxbase (that entry existed all along), and KxBase already
+   forwards FlsAlloc/FlsFree/FlsGetValue/FlsSetValue to the real kernel32.
+   The retry is a no-op for any name without a redirect entry, and it
+   never runs for a name which was already rewritten in the same call.
+   The success is logged ("Dynamically loaded api-ms-win-core-fibers-l1-1-1
+   as kxbase after the direct load failed") - that line in the next rscode
+   log is the marker that 0025 is deployed.
+
+3. `Failed to resolve SymFromInlineContextW (#0) from dbghelp.dll` - 21
+   times, one per frame of the final backtrace. This one is deliberately
+   NOT stubbed: the failed resolution already returns NULL to the
+   application, and Rust's backtrace machinery falls back to
+   SymFromAddrW, which the Windows 7 dbghelp does export - symbols keep
+   working. Serving a stub which returns FALSE would defeat that fallback
+   and silently degrade backtraces instead. The warnings are cosmetic.
+
+What to send back if rscode still fails after this: the log shows rscode
+spawning a child process (the extension host runs on Bun), and every
+child gets its own .vxl log - those, plus the exact text of the
+missing-API message, identify the next entry point to fix.
+
+### The terminal's phantom scrollback
+
+Two symptoms reported: the scrollbar kept "drawing scroll" while the
+console did not scroll, and typing sometimes stayed invisible. The 0024
+scroll detection compared the row pairs in the WRONG DIRECTION - the new
+row Row+Shift against the old row Row - which are the pairs a scroll does
+NOT make equal. Those pairs are equal only when the old screen content
+repeated with period 2*Shift, so:
+
+- an all-blank screen matched EVERY shift, and the detection ran on every
+  10 ms poll even when nothing had changed - one phantom scroll line per
+  poll was pushed into the terminal's scrollback, so the scrollbar filled
+  with blank "history" (hundreds of lines per second) while the visible
+  console did not move - the reported "scrollbar keeps scrolling but the
+  console is not";
+- a screen of distinct text lines matched nothing: real scrolls were
+  missed, the terminal got full repaints instead, and its scrollback never
+  grew for them - and scrolling up showed a mostly-empty history;
+- typing stayed "invisible" while the user was scrolled up inside that
+  phantom blank history - the echo was rendered at the live bottom, far
+  below the scrolled viewport, until further output pushed it into view.
+
+The comparison now checks the exact rows a scroll makes equal (new row
+Row against old row Row+Shift, for Row in 0..Height-Shift-1), and the
+whole detection is skipped when the grid did not change since the previous
+cycle. Idle blank screens no longer emit anything; real scrolls are
+detected (multi-row bursts in one poll included) and grow the scrollback
+by exactly the scrolled row count.
+
+### The GUI could not enable VxKex for programs with long paths
+
+Enabling VxKex from the GUI (the "Use VxKex" checkbox in the file
+property sheet, and the Add button in KexCfg) silently did nothing for
+paths of roughly 70+ characters, while the same program added from an
+elevated command line worked. The unelevated GUI path routes through the
+"VxKex Configuration Elevation Task" scheduled task, and the scheduler
+only accepts a limited total argument length (around 260 characters in
+practice). The assembled KexCfg command line - /EXE:"path" plus ten flag
+parameters, roughly 185 fixed characters before the path is even counted
+- exceeds that as soon as the path is long, and the task then fails to
+start with no visible error, so nothing was ever written to IFEO. The
+elevated CLI never touches the scheduler, which is why it worked.
+
+The full argument string is now written to a `KexCfgTask-<pid>-<tick>.dat`
+file in the invoking user's temp directory (KxCfgHlp/elevate.c), and only
+the short `/SCHTASKFILE:"<file>"` argument goes through the scheduler;
+KexCfg reads the file, deletes it, and processes the argument string
+exactly as if it had been passed directly (KexCfg/cmdline.c). If the temp
+file cannot be written, the old direct-argument behavior is used as a
+fallback. Two smaller repairs in the same area: the /EXE parsing buffer
+in KexCfg was MAX_PATH characters, so a long path plus the trailing flags
+truncated the closing quote away and the parse failed with "too long or
+missing an end quote" even though the path itself was under MAX_PATH
+(the buffer is now 2048 characters); and the help text documents the new
+/SCHTASKFILE parameter.
+
+Note for redeployment: the property sheet runs inside explorer.exe and
+the elevate.c code lives in KxCfgHlp.dll, which explorer loads - restart
+explorer (or re-log-on) after copying the new KxCfgHlp.dll, KexCfg.exe
+and KexConPTY.exe, or the old code will still be in memory.
+
+### Attribution correction
+
+The four KexConPTY files (agent.c, conptyag.h, vtinput.c, vtoutput.c)
+still carried "Author: vxiiduu" from an early zip script - they are new
+files created in this patch series, and now say "Author: badrelmers",
+like every other file this series added (uxtheme.c, stubapi.c,
+KexConPTY.h, KexBase/conpty.c). The files which still carry the vxiiduu
+attribution are the upstream VxKex files he actually wrote - replacing
+those would erase the original authorship of the project, so they stay.
+
+Version bumped to **1.2.3.2390** (vautogen.ini and vautogen.h).
+
+12 files changed: `KexDll\stubapi.c`, `KexDll\kexldr.c`,
+`01-Extended DLLs\KxBase\synch.c`, `01-Extended DLLs\KxBase\kxbase.def`,
+`KexConPTY\agent.c`, `KexConPTY\conptyag.h`, `KexConPTY\vtinput.c`,
+`KexConPTY\vtoutput.c` (the four only for the attribution correction),
+`KexCfg\cmdline.c`, `KxCfgHlp\elevate.c`,
+`00-Common Headers\vautogen.h`,
+`01-Development Utilities\vautogen\vautogen.ini` (plus this changelog and
+the readme, delivered with this patch).
+
+by badrelmers
