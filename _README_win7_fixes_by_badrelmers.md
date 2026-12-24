@@ -21,9 +21,9 @@ which makes modern applications start and work on Windows 7:
 - **Storage streams** - `CreateRandomAccessStreamOnFile` and its two
   sibling exports, used by NoteCraft's print pipeline (patch 0004).
 - **Direct Manipulation** - the `DirectManipulationManager` COM classes
-  which Zed creates for every window, served inside KxCom so startup
-  succeeds and no foreign stub DLL or registry entry is needed
-  (patch 0016).
+  which Zed creates for every window, served inside KxCom on every
+  CoCreateInstance path so startup succeeds and no foreign stub DLL or
+  registry entry is needed (patches 0016 and 0018).
 
 Additional per-topic documentation: `README-CONPTY.md` (ConPTY and the
 D3D11 interop, at the repository root) and
@@ -53,6 +53,8 @@ git apply 0014-kxdx-wgl-core-profile-version-swapchain-fallback.patch
 git apply 0015-kxdx-legacy-swapchain-flags-fix-v2.patch
 git apply 0016-kxcom-dmanip.patch
 git apply 0017-build-ship-kexconpty-agent.patch
+git apply 0018-kxcom-dmanip-createinstance-funnel.patch
+git apply 0019-kxbase-conpty-diagnose.patch
 ```
 
 (or `git am <patch>` if you want them as commits). The numbered series is
@@ -470,31 +472,17 @@ setup archive never carried it, and `CreatePseudoConsole` failed with
    shell setting), and `Zed.exe --crash-handler <dir>` is Zed's standby
    crash-handler process - both are expected and harmless.
 
-## Testing after patch 0018 (the Direct Manipulation funnel)
+## Patch 0019 - ConPTY terminal crash instrumentation
 
-The log19 round: with 0017 installed, Zed failed to start at all -
-"Zed failed to open a window: initializing Direct Manipulation /
-Class not registered (0x80040154)". The log showed the request reaching
-KxCom (`ole32.dll -> kxcom` rewritten, then `KxCom\create.c:131
-(Ext_CoCreateInstance)] Failure to create COM object ({54E211B6-3650-
-4F75-8334-FA359598E1C5}, {FBF5D3B4-70C7-4163-9322-5A6F660D6FBC}) //
-HRESULT error code: 0x80040154` - that pair is
-CLSID_DirectManipulationManager / IID_IDirectManipulationManager) and
-no `Served the Direct Manipulation stub` entry: 0016 had wired its
-funnel into CoGetClassObject only, while Zed calls plain
-CoCreateInstance.
-
-1. Apply patch 0018, rebuild, reinstall.
-2. Start Zed with VxKex enabled: the window must open now. In the vxkex
-   log, `dmanip.c` must show `Served the Direct Manipulation stub class
-   DirectManipulationManager` where the `0x80040154` failure used to
-   be.
-3. Open the integrated terminal to exercise the shipped ConPTY agent
-   (0017): a shell prompt must appear.
-4. Optional gate check: enable `Disable Direct Manipulation` for
-   Zed.exe in the VxKex property sheet and start Zed - it must fail
-   with the `0x80040154` window error again; untick it and Zed starts.
-5. Build hygiene: the CI workflow builds the ref it is triggered for
-   (pushes to `playground`, or a tag). Make sure the ref being built
-   contains the whole series - at the time of writing, `master` has
-   patches 0001-0018 while the `playground` branch has none of them.
+When a terminal panel opens, Zed dies instantly after the pseudo console
+is created. `0019-kxbase-conpty-diagnose.patch` adds
+`KexLogDebugEvent` instrumentation at every step of the ConPTY path in
+`KxBase/conpty.c` (pure logging, no behavior change) so the next crash
+log pinpoints the faulting call. Delivered alongside:
+`conpty-probe.c` (a standalone reproducer of Zed's exact terminal
+spawn sequence with per-step progress logging - build with
+`cl /W4 conpty-probe.c /link kernel32.lib` and run under VxKex) and
+`README-CONPTY-CRASH.md` (the full log analysis and the artifacts to
+collect with the next crash: redirected stderr, `zed.log`, the Event
+Viewer Application-Error entry with the exception code, and the new
+VxKex debug log).

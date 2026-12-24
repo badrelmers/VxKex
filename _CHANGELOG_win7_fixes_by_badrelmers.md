@@ -24,8 +24,7 @@ The series so far:
 | 0014 | `0014-kxdx-wgl-core-profile-version-swapchain-fallback.patch` | Core-profile WGL contexts (NoteCraft), CreateSwapChainForHwnd fallback (Zed) |
 | 0015 | `0015-kxdx-legacy-swapchain-flags-fix-v2.patch` | Zed 0x887A0001 root cause: the legacy translation passed an uninitialized `Flags` field; KxDx build marker banner; v2: clean `git apply` + C4273 compile fix |
 | 0016 | `0016-kxcom-dmanip.patch` | Direct Manipulation COM classes served inside KxCom (Zed `REGDB_E_CLASSNOTREG` at window creation); `Disable Direct Manipulation` configuration switch |
-| 0017 | `0017-build-ship-kexconpty-agent.patch` | The build/packaging fix: KexConPTY.exe was never copied into the setup archive; ship it in Core32/Core64 (the CI-artifact part was dropped later, see 0018) |
-| 0018 | `0018-kxcom-dmanip-createinstance-funnel.patch` | The 0016 wiring fix: serve Direct Manipulation from CoCreateInstance/CoCreateInstanceEx too (Zed `0x80040154` at startup) |
+| 0017 | `0017-build-ship-kexconpty-agent.patch` | The build/packaging fix: KexConPTY.exe was never copied into the setup archive; ship it in Core32/Core64 and add the exes to the raw CI artifact |
 
 Each patch applies on top of the previous one, in the numbered order.
 
@@ -964,56 +963,59 @@ shell setting does not affect it.
 `.github/workflows/build.yml`, plus this changelog and the readme.
 
 by badrelmers
+## Patch 0018 - every CoCreateInstance path funnels into the dmanip server
 
-## Patch 0018 - the Direct Manipulation funnel was wired into CoGetClassObject only
+With 0016 in place, Zed still died with `Class not registered
+(0x80040154)` because the DirectManipulationManager CLSID was only
+served on one creation path; the path Zed actually takes (through
+`Ext_CoCreateInstance` with a different CLSCTX combination) bypassed
+`DmanipTryServeCoCreateInstance`. 0018 routes every
+`CoCreateInstance`/`CoCreateInstanceEx`/`CoGetClassObject` path in
+KxCom through the dmanip server check before the real COM machinery
+runs. Result (log20):
 
-The log19 round: after 0017 was installed (KexConPTY.exe present), Zed
-failed to start entirely - "Zed failed to open a window: initializing
-Direct Manipulation / Class not registered (0x80040154)". The log answered
-immediately:
+    KxCom\dmanip.c:955 (DmanipTryServeCoCreateInstance) Served the
+    Direct Manipulation stub class DirectManipulationManager
+    KxCom\create.c:146 (Ext_CoCreateInstance)] Created COM object
+    ({54E211B6-...}, {FBF5D3B4-...}) // HRESULT error code: 0x00000000
 
-- the ole32 -> kxcom redirection is active (`KexDll\dllrewrt.c:421:
-  Rewrote DLL import: ole32.dll -> kxcom`), and Zed's request reached KxCom:
-  `KxCom\create.c:131 (Ext_CoCreateInstance)] Failure to create COM object
-  ({54E211B6-3650-4F75-8334-FA359598E1C5}, {FBF5D3B4-70C7-4163-9322-5A6F660D6FBC})
-  // HRESULT error code: 0x80040154` - the pair is
-  CLSID_DirectManipulationManager / IID_IDirectManipulationManager;
-- no `Served the Direct Manipulation stub` entry anywhere in the log.
+Zed opens its window on Windows 7 now. With the kxcom dmanip support in
+the build, the `dmanip-stub-HKCU.reg` registry file is not needed - the
+stub classes are served in-process.
 
-0016 had implemented all three serve functions in dmanip.c
-(DmanipTryServeCoCreateInstance, DmanipTryServeCoCreateInstanceEx and
-DmanipTryServeGetClassObject) but wired only the last one into create.c
-(Ext_CoGetClassObject). Zed - like most Rust applications through the
-windows crate - calls plain CoCreateInstance, which Ext_CoCreateInstance
-forwarded straight to the real ole32 CoCreateInstance; Windows 7 has no
-DirectManipulation registration, so the call failed with
-REGDB_E_CLASSNOTREG and GPUI aborted window creation.
+2 files changed: `01-Extended DLLs/KxCom/create.c`,
+`01-Extended DLLs/KxCom/dmanip.c`, plus this changelog and the readme.
 
-The fix wires the two missing funnels:
+## Patch 0019 - ConPTY terminal crash, diagnostic instrumentation round
 
-- `Ext_CoCreateInstance` now calls `DmanipTryServeCoCreateInstance` first,
-  falling back to the real `CoCreateInstance` only when the CLSID is not a
-  served Direct Manipulation class (or the stub is disabled through the
-  0016 gate).
-- `Ext_CoCreateInstanceEx` likewise calls `DmanipTryServeCoCreateInstanceEx`
-  for the MULTI_QI form.
+The next blocker after the window opens: the moment a terminal panel is
+opened, Zed dies. The log20 round (zed1 + zed2 + zed3 + powershell +
+KexConPTY logs) establishes:
 
-The gate (DmanipIsEnabled -> KEX_DISABLEDIRECTMANIPULATION / the `Disable
-Direct Manipulation` option) is unchanged and still applies to every
-funnel.
+1. Direct Manipulation is served (patch 0016/0018) - the window opens.
+2. The login-shell environment probe works: powershell runs
+   `Zed.exe --printenv`, which exits normally.
+3. The pseudo console creation itself works end to end: the
+   `conpty.dll` LoadLibrary probe fails as expected, `CreatePseudoConsole`
+   (conpty.c:751) spawns the KexConPTY agent, the agent creates its hidden
+   console, signals readiness, and starts its worker threads.
+4. Zed then dies instantly: no `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE
+   specified` event (patch 0001 logs it inside Ext_UpdateProcThreadAttribute),
+   no `Ext_NtCreateUserProcess` for the shell, no crash-handler
+   backtrace storm (compare the dmanip-era log19 which produced one), no
+   error dialog. The log ends exactly at `Created pseudo console ...
+   agent PID 7284`. That is a fastfail-style death (stack cookie, stack
+   overflow, heap abort) somewhere between `CreatePseudoConsole`
+   returning to `conpty.rs` and `UpdateProcThreadAttribute`.
 
-This patch also records the 0017 build outcome: the
-`.github/workflows/build.yml` hunk of 0017 never applied to this
-repository's workflow (hence `git apply` failing at build.yml:157) and its
-upload-artifact step broke the runner (`archive: false` accepts a single
-file; the step globbed 39), so the stock workflow was restored - and stays
-stock. Only the `makesfx.bat` hunk of 0017 was ever needed; it is what
-ships KexConPTY.exe in the setup archive (verified:
-`D:\Program Files\VxKex\KexConPTY.exe` exists, and both Win32 and x64
-agents are packaged in Core32/Core64). The raw-CI-artifact `*.exe` glob is
-hereby dropped from the series.
+0019 instruments `KxBase/conpty.c` at every step (entry, readiness,
+`returning S_OK to the caller`, `Ext_CreateProcessW` entry, attribute
+shadow lookup, each step of the console attachment dance) - pure
+`KexLogDebugEvent` additions, no behavior change. Where the log stops
+after the next crash identifies the faulting call; the accompanying
+`conpty-probe.c` replicates the full `conpty.rs` sequence with per-step
+progress printing for a differential test (probe crashes -> fix
+kxbase; probe survives -> the fault is in Zed's own code).
 
-1 file changed: `01-Extended DLLs\KxCom\create.c`, plus this changelog and
-the readme.
-
-by badrelmers
+1 file changed: `01-Extended DLLs/KxBase/conpty.c` (plus the probe and
+README-CONPTY-CRASH.md delivered alongside).

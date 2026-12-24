@@ -802,6 +802,7 @@ KXBASEAPI HRESULT WINAPI ResizePseudoConsole(
 {
 	PCONPTY_OBJECT Object;
 	KEXCONPTY_CONTROL_MESSAGE Message;
+	ULONG BytesWritten;
 	BOOL Success;
 
 	if (!ConptyIsValidPseudoConsole(PseudoConsole)) {
@@ -823,11 +824,23 @@ KXBASEAPI HRESULT WINAPI ResizePseudoConsole(
 	Message.Height = (USHORT) Size.Y;
 	Message.Spare = 0;
 
+	//
+	// 0020: on Windows 7, WriteFile dereferences lpNumberOfBytesWritten
+	// even when the operation is synchronous (lpOverlapped == NULL), so
+	// passing NULL for both parameters is an access violation there (the
+	// same Win7 quirk that Ext_DeviceIoControl / Ext_WriteFile in file.c
+	// work around for applications). This internal call binds directly
+	// to the real kernel32 WriteFile - Ext_WriteFile never sees it - so a
+	// real variable must be supplied here. (This was the access violation
+	// that killed the terminal application on every resize / close:
+	// WRITE to a NULL byte-count pointer inside KERNELBASE.)
+	//
+
 	Success = WriteFile(
 		Object->ControlWrite,
 		&Message,
 		KEXCONPTY_CONTROL_MESSAGE_CB,
-		NULL,
+		&BytesWritten,
 		NULL);
 
 	if (Success) {
@@ -859,17 +872,24 @@ KXBASEAPI VOID WINAPI ClosePseudoConsole(
 
 	{
 		KEXCONPTY_CONTROL_MESSAGE Message;
+		ULONG BytesWritten;
 
 		Message.Code = KEXCONPTY_SIGNAL_CLOSE;
 		Message.Width = 0;
 		Message.Height = 0;
 		Message.Spare = 0;
 
+		//
+		// 0020: see the comment in ResizePseudoConsole - WriteFile on
+		// Windows 7 dereferences lpNumberOfBytesWritten when the write is
+		// synchronous, so NULL is not allowed here either.
+		//
+
 		WriteFile(
 			Object->ControlWrite,
 			&Message,
 			KEXCONPTY_CONTROL_MESSAGE_CB,
-			NULL,
+			&BytesWritten,
 			NULL);
 	}
 
