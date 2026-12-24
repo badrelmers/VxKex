@@ -9,7 +9,9 @@ A series of patches on top of upstream VxKex 1.2.3.2383 (commit `c8cc15d`)
 which makes modern applications start and work on Windows 7:
 
 - **ConPTY** (the Windows 10 pseudo console) - makes Zed's and VS Code's
-  integrated terminals work (patch 0001).
+  integrated terminals work (patch 0001, plus the terminal-crash fixes
+  0017, 0020 and 0021: the agent ships, resize/close no longer fault, and
+  `UpdateProcThreadAttribute` accepts both HPCON conventions).
 - **D3D11 WinRT interop** - `CreateDirect3D11DeviceFromDXGIDevice`, used by
   Zed's GPU stack (patches 0001-0002).
 - **CoreMessaging** - `CreateDispatcherQueueController`, used by
@@ -55,6 +57,8 @@ git apply 0016-kxcom-dmanip.patch
 git apply 0017-build-ship-kexconpty-agent.patch
 git apply 0018-kxcom-dmanip-createinstance-funnel.patch
 git apply 0019-kxbase-conpty-diagnose.patch
+git apply 0020-kxbase-conpty-resize-close-writefile-fix.patch
+git apply 0021-kxbase-conpty-upta-both-conventions.patch
 ```
 
 (or `git am <patch>` if you want them as commits). The numbered series is
@@ -486,3 +490,98 @@ spawn sequence with per-step progress logging - build with
 collect with the next crash: redirected stderr, `zed.log`, the Event
 Viewer Application-Error entry with the exception code, and the new
 VxKex debug log).
+
+## Patch 0020 - the resize/close access violation
+
+When a terminal panel opened and got its first real size, Zed died with
+an access violation inside `kxbase.dll`: `ResizePseudoConsole` and
+`ClosePseudoConsole` both send their control message to the KexConPTY
+agent with a synchronous `WriteFile` whose lpNumberOfBytesWritten was
+NULL - and on Windows 7 that parameter is dereferenced even for
+synchronous writes (the kernel writes the byte count through it).
+0020 passes a real byte-count variable in both functions.
+
+Verified by the conpty-probe v3 run (log22): the full sequence -
+create, attribute, CreateProcessW, pty output with the `ver` text,
+resize, close - survives, and ResizePseudoConsole now returns 0x00000000
+instead of faulting. (The v3 probe also fixed the exception reporter's
+module attribution - v2 labeled every fault above kxbase's base as
+kxbase, which is why the log22 crash showed as
+"kxbase.dll+0x1f6f1b44" instead of KERNELBASE.dll+0x1b44.)
+
+1. Rebuild and redeploy `Kex64` (kxbase.dll changes).
+2. Re-run conpty-probe: the Resize and Close stages must pass.
+3. In Zed, open the terminal - with only 0020, Zed still dies at
+   UpdateProcThreadAttribute; that is what 0021 fixes.
+
+## Patch 0021 - UpdateProcThreadAttribute: accept both HPCON conventions
+
+With 0020 installed, Zed still crashed opening a terminal, this time
+inside kxbase itself: WER reported fault module `kxbase.DLL`, exception
+`c0000005`, offset `0x1872` - the `Object->Magic` read inside
+`ConptyIsValidPseudoConsole`, reached from
+`Ext_UpdateProcThreadAttribute`. The VxKex log of the crashing session
+ends at `CreatePseudoConsole: returning S_OK to the caller` and never
+shows the `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE specified` entry, and the
+probe v3's deliberate garbage-value stage faulted at exactly the same
+RVA - pinning the faulting instruction.
+
+The cause: alacritty (Zed's terminal backend) passes the HPCON itself
+as lpValue - the Microsoft ConPTY sample convention, also used by
+Windows Terminal - while the old kxbase code read the HPCON as
+`*(HPCON *) lpValue` (the documented "lpValue points at the value"
+contract). Under the sample convention that reads the object header
+(`Magic | AgentPid << 32`) as the HPCON, and validating that garbage
+pointer is the access violation that kills Zed.
+
+0021 adds `ConptyPseudoConsoleFromAttributeValue` (conpty.c): both
+conventions are accepted - the value itself, and the HPCON behind the
+pointer - and each candidate is validated under a VirtualQuery
+readability guard, so a bogus attribute value is ignored (and answered
+with TRUE) instead of faulting the process.
+
+1. Apply 0021, rebuild and redeploy `Kex64` (conpty.c, process.c and
+   kxbasep.h change).
+2. Rebuild conpty-probe v4 (`cl /W4 /D_CRT_SECURE_NO_WARNINGS
+   conpty-probe.c /link kernel32.lib`) and run it: the new stage 5b -
+   `UpdateProcThreadAttribute (sample convention)` - must return 1
+   without crashing (it faults at `kxbase.DLL+0x1872` on a build without
+   0021, exactly like Zed does), and the BaselineKernel32 garbage-value
+   stage must also stop faulting.
+3. In Zed, open the integrated terminal: the shell must appear and stay
+   alive across resizes. The VxKex log must now contain the
+   `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE specified. Pseudo console: %p`
+   entry right after `CreatePseudoConsole: returning S_OK to the
+   caller`, followed by the `Ext_CreateProcess` shadow lookup entries.
+4. If anything still fails, collect: conpty-probe.log, the Zed VxKex
+   debug log, `Zed.log` and the WER report text.
+
+## Testing after patch 0022 (the ConPTY client std handles)
+
+The log25 round: with 0021 installed, Zed.exe no longer crashes, the
+terminal panel opens - and the spawned powershell.exe dies after about
+two seconds with WER CLR20r3 (faulting assembly
+System.Management.Automation, FatalError). psenv-probe's ConPTY stage
+passed cleanly in the same session, and the environment-detection
+PowerShell (plain STARTUPINFO) survived too - the victim was only the
+terminal shell. alacritty passes STARTF_USESTDHANDLES with all three
+std handles NULL; Windows 10's ConPTY machinery overwrites those nulls
+with the pty's std devices, Windows 7 + this emulation did not, so the
+client had no std handles at all and the .NET Console class took
+PowerShell down (CLR20r3).
+
+1. Apply 0022, rebuild and redeploy `Kex64` (conpty.c changes).
+2. Rebuild psenv-probe v2 and run it BEFORE installing 0022: stage E
+   (the ConPTY shell spawned with STARTF_USESTDHANDLES and null
+   handles - the exact alacritty form) must crash the powershell the
+   same way Zed does, while stage D (no flag) exits 0. Then install
+   0022, run it again: stages D and E must both exit 0 now.
+3. In Zed, open the integrated terminal: the PowerShell banner must
+   appear and a prompt must come up. The VxKex log must contain the new
+   `ConptySpawnClientProcess: client requested STARTF_USESTDHANDLES
+   with null handles; clearing the flag so the client's console
+   supplies std handles` entry during the client spawn.
+4. If the shell still dies, the dump instructions apply: either upload
+   the small minidump produced after the LocalDumps-Mini.reg switch, or
+   run DumpInfo.ps1 against the existing big dump and upload its output
+   text file.

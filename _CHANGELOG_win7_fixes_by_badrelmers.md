@@ -24,7 +24,12 @@ The series so far:
 | 0014 | `0014-kxdx-wgl-core-profile-version-swapchain-fallback.patch` | Core-profile WGL contexts (NoteCraft), CreateSwapChainForHwnd fallback (Zed) |
 | 0015 | `0015-kxdx-legacy-swapchain-flags-fix-v2.patch` | Zed 0x887A0001 root cause: the legacy translation passed an uninitialized `Flags` field; KxDx build marker banner; v2: clean `git apply` + C4273 compile fix |
 | 0016 | `0016-kxcom-dmanip.patch` | Direct Manipulation COM classes served inside KxCom (Zed `REGDB_E_CLASSNOTREG` at window creation); `Disable Direct Manipulation` configuration switch |
-| 0017 | `0017-build-ship-kexconpty-agent.patch` | The build/packaging fix: KexConPTY.exe was never copied into the setup archive; ship it in Core32/Core64 and add the exes to the raw CI artifact |
+| 0017 | `0017-build-ship-kexconpty-agent.patch` | The build/packaging fix: KexConPTY.exe was never copied into the setup archive; ship it in Core32/Core64 (the CI-artifact part was dropped later, see 0018) |
+| 0018 | `0018-kxcom-dmanip-createinstance-funnel.patch` | The 0016 wiring fix: serve Direct Manipulation from CoCreateInstance/CoCreateInstanceEx too (Zed `0x80040154` at startup) |
+| 0019 | `0019-kxbase-conpty-diagnose.patch` | ConPTY terminal crash: per-step diagnostic instrumentation in `KxBase/conpty.c` + the conpty-probe reproducer |
+| 0020 | `0020-kxbase-conpty-resize-close-writefile-fix.patch` | `ResizePseudoConsole`/`ClosePseudoConsole` access violation fixed: the control-message `WriteFile` passed NULL as the byte count; conpty-probe v3 |
+| 0021 | `0021-kxbase-conpty-upta-both-conventions.patch` | The Zed APPCRASH fix (`kxbase.DLL+0x1872`): `UpdateProcThreadAttribute` now accepts the HPCON both as the lpValue itself (MS sample / alacritty) and behind a pointer (documented contract), validated under a VirtualQuery guard |
+| 0022 | `0022-kxbase-conpty-client-stdhandles-fix.patch` | The PowerShell 5.1 CLR20r3 fix (terminal shells): `ConptySpawnClientProcess` clears `STARTF_USESTDHANDLES` when the terminal front end (alacritty / Windows Terminal / node-pty) left the std handles NULL, so the client's console supplies real std handles |
 
 Each patch applies on top of the previous one, in the numbered order.
 
@@ -1019,3 +1024,170 @@ kxbase; probe survives -> the fault is in Zed's own code).
 
 1 file changed: `01-Extended DLLs/KxBase/conpty.c` (plus the probe and
 README-CONPTY-CRASH.md delivered alongside).
+
+## Patch 0020 - the resize/close access violation (ConPTY control WriteFile)
+
+The conpty-probe v3 run (log22) reproduced the whole ConPTY API sequence call
+by call and found the crash that killed the terminal after creation:
+
+- CreatePseudoConsole -> works (agent ready, S_OK, valid HPCON)
+- UpdateProcThreadAttribute -> returns TRUE when lpValue points at the HPCON
+- CreateProcessW -> works (client process created and attached; the `ver`
+  output flows through the pty stream)
+- ResizePseudoConsole -> ACCESS VIOLATION (write to address 0)
+- ClosePseudoConsole -> ACCESS VIOLATION (write to address 0)
+
+Both ResizePseudoConsole and ClosePseudoConsole send their control message
+to the KexConPTY agent with
+
+    WriteFile(Object->ControlWrite, &Message,
+              KEXCONPTY_CONTROL_MESSAGE_CB, NULL, NULL);
+
+On Windows 7, a synchronous (lpOverlapped == NULL) WriteFile dereferences
+its lpNumberOfBytesWritten parameter and writes the byte count through it;
+passing NULL for both parameters is an access violation there. The same
+quirk is already worked around for applications in file.c
+(Ext_DeviceIoControl / Ext_ReadFile / Ext_WriteFile substitute a dummy
+variable), but these two internal calls in conpty.c bind directly to the
+real kernel32 WriteFile, so the protection never applies. The faulting
+instruction lands in KERNELBASE.dll+0x1b44 - the probe v2 exception
+reporter had misattributed it to "kxbase.dll+0x1f6f1b44" because it only
+compared the address against kxbase's base; probe v3 resolves the module
+that really contains the fault with GetModuleHandleExW.
+
+0020 passes a real ULONG byte-count variable in both functions.
+
+Note: the probe v2's UpdateProcThreadAttribute crash in log22 (wild read
+from 0x17985950434b = the CONPTY_OBJECT header Magic | AgentPid << 32)
+was attributed at the time to "the probe passing the HPCON value where
+a pointer to it was required". That was half right: the probe did pass
+the value - but so does alacritty. See patch 0021.
+
+1 file changed: `01-Extended DLLs/KxBase/conpty.c` (plus the probe v3
+update and its readme, delivered alongside).
+
+
+## Patch 0021 - UpdateProcThreadAttribute: accept both HPCON conventions
+
+With 0020 deployed (build 1.2.3.2389 - Resize and Close now return S_OK,
+the probe survives the full sequence), Zed still crashed the moment a
+terminal panel was opened. The log23 evidence:
+
+1. The WER report: fault module `kxbase.DLL`, exception `c0000005`,
+   exception offset `0x1872`.
+2. `Zed.log` ends at `alacritty_terminal::tty::windows::conpty] Using
+   Windows API for pseudoconsole` - and the VxKex log of the same session
+   ends at `CreatePseudoConsole: returning S_OK to the caller`
+   (conpty.c:781). The `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE specified`
+   entry that Ext_UpdateProcThreadAttribute logs on registration never
+   appears: Zed dies inside Ext_UpdateProcThreadAttribute, before it can
+   log anything.
+3. The probe v3 run in the same round pinned the faulting instruction:
+   its BaselineKernel32 stage deliberately passes a garbage HPCON value
+   (0x12345678) and the VEH reports `EXCEPTION 0xC0000005 at
+   kxbase.DLL+0x1872 (READ from 0x12345678)` - the same RVA as the WER
+   report. RVA 0x1872 is the `Object->Magic` read inside
+   ConptyIsValidPseudoConsole, called from Ext_UpdateProcThreadAttribute
+   after it interprets the attribute value.
+
+The interpretation was the bug. `Ext_UpdateProcThreadAttribute` always
+read the HPCON as `*(HPCON *) lpValue` - the documented kernel32 contract
+("lpValue points at the attribute value", i.e. &hPC). But alacritty -
+the terminal backend Zed embeds - passes the HPCON itself as lpValue,
+the way the Microsoft "Creating a Pseudoconsole session" sample and
+Windows Terminal do:
+
+    UpdateProcThreadAttribute(list, 0,
+        PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
+        pty_handle as *mut c_void,   // the HPCON, not &pty_handle
+        mem::size_of::<HPCON>(), ...)
+
+Under that convention `*(HPCON *) lpValue` reads the first 8 bytes of
+the CONPTY_OBJECT - `Magic 0x5950434B | (AgentPid << 32)` - and
+ConptyIsValidPseudoConsole then dereferences that garbage pointer to
+read Object->Magic: the access violation at RVA 0x1872 that kills Zed.
+(The log22 probe v2 crash - wild read from 0x17985950434b, agent PID
+0x1798 - was the same mechanism; probe v3 "fixed" the probe by passing
+&hpc and thereby masked the real bug: the probe survived, Zed did not.)
+
+0021 adds `ConptyPseudoConsoleFromAttributeValue` (conpty.c): it takes
+the attribute value, builds both candidate HPCONs (the value itself -
+the sample convention - and, if the value is readable, the HPCON behind
+it - the documented contract), and validates each candidate under a
+VirtualQuery readability guard (`ConptyIsReadableMemory`), so that:
+
+- either convention registers the pseudo console in the shadow table
+  (a heap-allocated CONPTY_OBJECT is 16-byte aligned and the magic's
+  low nibble is 0xB, so the two candidates can never be confused);
+- a bogus attribute value is logged (`PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE
+  specified. Ignoring.`) and answered with TRUE instead of faulting the
+  process - the probe's deliberate garbage-HPCON stage no longer crashes
+  either.
+
+conpty-probe v4 (delivered alongside) exercises both conventions as
+separate stages: stage 5b - the alacritty/sample form - reproduces the
+Zed crash (kxbase.DLL+0x1872) on a build without 0021 and must pass on
+a build with it.
+
+3 files changed: `01-Extended DLLs/KxBase/conpty.c`,
+`01-Extended DLLs/KxBase/process.c`,
+`01-Extended DLLs/KxBase/kxbasep.h` (plus the probe v4 and its readme,
+delivered alongside).
+
+
+## Patch 0022 - the ConPTY client was created without std handles
+
+The log25 round: Zed itself no longer crashes (0021 did its job), the
+terminal panel opens - and the PowerShell it spawns dies about two
+seconds in with the WER CLR20r3 signature (faulting assembly
+System.Management.Automation, FatalError). The VxKex debug log of Zed
+shows the whole ConPTY flow working: `CreatePseudoConsole: returning S_OK
+to the caller`, `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE specified. Pseudo
+console: %p`, the shadow lookup hit inside `Ext_CreateProcess`, the
+console attach dance, and `Created a ConPTY client process
+'powershell.exe' (PID ...)`. The PowerShell logs end mid-.NET-startup,
+with `wer.dll` being mapped and `WerReportCreate` being probed -
+System.Management.Automation's Watson reporting, i.e. PowerShell hit a
+fatal .NET error during ConsoleHost startup and died. Meanwhile
+psenv-probe's ConPTY stage (the identical flow, powershell.exe -NoLogo)
+exits cleanly and prints the full banner - and the environment-detection
+PowerShell Zed spawns with a plain STARTUPINFO also survives.
+
+The one difference left between the probe's shell and Zed's shell is the
+STARTUPINFO: alacritty (tty/windows/conpty.rs, embedded in Zed) sets
+
+    startup_info_ex.StartupInfo.dwFlags |= STARTF_USESTDHANDLES;
+
+and leaves hStdInput/hStdOutput/hStdError NULL on purpose - 'so that the
+PTY process does not inherit any handles' (Windows Terminal and node-pty
+do the same). On Windows 10 this is fine: the pseudo console machinery
+(conhost via the PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE attribute) installs
+the pty's std devices over those nulls while the client initializes its
+console. On Windows 7 + this emulation there is no such machinery: the
+client process simply starts with no stdin/stdout/stderr at all. Native
+console clients (cmd.exe) survive that; anything on the .NET Console
+class does not - PowerShell 5.1's ConsoleHost initialization ends in a
+fatal error inside System.Management.Automation, and the WER bucket is
+CLR20r3. That is exactly the observed crash, and it is why the probe
+(which does not set the flag) and the environment-detection PowerShell
+(plain STARTUPINFO, no flag) never crashed.
+
+The fix: `ConptySpawnClientProcess` now spawns the client through a
+sanitized local copy of the caller's STARTUPINFO - when
+STARTF_USESTDHANDLES is set but every std handle is NULL or
+INVALID_HANDLE_VALUE, the flag is cleared, so the client's console
+initialization (it is attached to the agent's console, which this
+process attached to for the dance) installs fresh std handles, exactly
+like any Windows 7 console child. Callers that pass real handles
+(deliberate redirection) are untouched. The clearing is visible in the
+VxKex debug log as `ConptySpawnClientProcess: client requested
+STARTF_USESTDHANDLES with null handles; clearing the flag so the
+client's console supplies std handles`.
+
+This patch also carries the changelog/readme updates of 0019-0021, which
+were delivered only as standalone files while the patches of those
+rounds omitted the docs. From 0022 on, every patch in this series
+includes its changelog and readme hunks again.
+
+1 file changed: `01-Extended DLLs\KxBase\conpty.c` (plus this
+changelog and the readme, delivered with this patch).

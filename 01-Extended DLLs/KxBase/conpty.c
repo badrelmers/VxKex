@@ -1140,17 +1140,77 @@ STATIC BOOL ConptySpawnClientProcess(
 			L"ConptySpawnClientProcess: attached to the agent console; "
 			L"spawning the client process");
 
-	Success = CreateProcessW(
-		ApplicationName,
-		CommandLine,
-		ProcessAttributes,
-		ThreadAttributes,
-		InheritHandles,
-		CreationFlags,
-		Environment,
-		CurrentDirectory,
-		StartupInfo,
-		ProcessInformation);
+	//
+	// 0022: the pseudo console client std handle fixup.
+	//
+	// Terminal front ends (alacritty - the terminal backend Zed embeds -
+	// Windows Terminal, node-pty) set STARTF_USESTDHANDLES and leave all
+	// three std handles NULL, so that the client process inherits no
+	// handles from the terminal process. On Windows 10 the pseudo console
+	// machinery (conhost, driven by the PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE
+	// attribute) installs the pseudo console's std devices over those nulls
+	// while the client initializes its console. Windows 7 has no such
+	// machinery, so the client simply comes up with no stdin/stdout/stderr
+	// at all - and a console application built on the .NET Console class
+	// dies at startup: PowerShell 5.1 crashes with a fatal error inside
+	// System.Management.Automation (WER event CLR20r3), which is what
+	// killed the Zed terminal panel shells after 0021 fixed Zed.exe
+	// itself.
+	//
+	// Emulate the Windows 10 behavior: when the client is created with
+	// STARTF_USESTDHANDLES but every std handle is NULL (or
+	// INVALID_HANDLE_VALUE), clear the flag in the local copy of the
+	// STARTUPINFO passed to the real CreateProcessW. The client is
+	// attached to this console - the agent's - during the dance above, so
+	// its ordinary console initialization installs fresh
+	// stdin/stdout/stderr handles for the pseudo console, exactly like the
+	// child of any Windows 7 console application. A caller which passes
+	// real handles (deliberate redirection) is not touched.
+	//
+
+	{
+		STARTUPINFOEXW LocalStartupInfoEx;
+		ULONG StartupInfoCopyCb;
+
+		StartupInfoCopyCb = StartupInfo->cb;
+
+		if (StartupInfoCopyCb > sizeof(STARTUPINFOEXW)) {
+			StartupInfoCopyCb = sizeof(STARTUPINFOEXW);
+		}
+
+		CopyMemory(
+			&LocalStartupInfoEx,
+			StartupInfo,
+			StartupInfoCopyCb);
+
+		if ((LocalStartupInfoEx.StartupInfo.dwFlags & STARTF_USESTDHANDLES) &&
+			(LocalStartupInfoEx.StartupInfo.hStdInput == NULL ||
+				LocalStartupInfoEx.StartupInfo.hStdInput == INVALID_HANDLE_VALUE) &&
+			(LocalStartupInfoEx.StartupInfo.hStdOutput == NULL ||
+				LocalStartupInfoEx.StartupInfo.hStdOutput == INVALID_HANDLE_VALUE) &&
+			(LocalStartupInfoEx.StartupInfo.hStdError == NULL ||
+				LocalStartupInfoEx.StartupInfo.hStdError == INVALID_HANDLE_VALUE)) {
+
+			KexLogDebugEvent(
+						L"ConptySpawnClientProcess: client requested "
+						L"STARTF_USESTDHANDLES with null handles; clearing the "
+						L"flag so the client's console supplies std handles");
+
+			LocalStartupInfoEx.StartupInfo.dwFlags &= ~(DWORD) STARTF_USESTDHANDLES;
+		}
+
+		Success = CreateProcessW(
+			ApplicationName,
+			CommandLine,
+			ProcessAttributes,
+			ThreadAttributes,
+			InheritHandles,
+			CreationFlags,
+			Environment,
+			CurrentDirectory,
+			&LocalStartupInfoEx.StartupInfo,
+			ProcessInformation);
+	}
 
 	CreateProcessError = GetLastError();
 
