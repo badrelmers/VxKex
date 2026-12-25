@@ -1846,3 +1846,85 @@ Files changed: `KexConPTY\vtoutput.c`, `KexConPTY\agent.c`,
 and the readme, delivered with this patch).
 
 by badrelmers
+
+<!-- 0030 starts here -->
+
+## Patch 0030 - the 2394 startup crash: every VxKex-watched process died in DllMain (25-Dec-2026)
+
+The user's report: "now everything stopped working, even zed stopped
+working". The attached .vxl logs (Zed and rscode, both build 1.2.3.2394)
+end at "Successfully initialized DLL rewrite subsystem" followed by a
+hard error - `STATUS_APP_INIT_FAILURE (0xc0000145)` with
+`UlongParameter 0xc0000142` (`STATUS_DLL_INIT_FAILED`): the NT loader
+killed the process because KexDLL's own initialization did not come
+back. The previous working build was 2392 (patch 0027); 2393 (0028)
+never compiled, so **all** of 0028's runtime changes ran for the first
+time in 2394.
+
+The failure point is precisely inside `AshInitialize`: the log line that
+should come next ("App-Specific Hack applied for ...") is written by the
+very next statement after `KexInitializeDllRewrite`, and it never
+appeared - for either application. The only KexDll code that changed
+between 2392 and 2394 is `AshIsGpuiImage`, and it runs for **every**
+watched process (the 0028 detection is not name-gated), inside DllMain,
+before any app code. A fault there is fatal for every process VxKex
+watches - which is exactly what the user saw.
+
+Root cause, in order of certainty:
+
+1. **`RtlImageDirectoryEntryToData(..., NULL)`** - 0028 passed NULL for
+   the Size out-pointer. Every other caller in the tree
+   (`KexDll\kexldr.c:193`, `KexExprt\dump.c:170`) passes a real
+   `&Size`. The function is documented to write through that pointer;
+   ntdll on Windows 7 dereferences it unconditionally (it stores the
+   directory size on success paths). A NULL write target inside DllMain
+   on Win7 = fatal access violation before SEH could be present. This
+   is the most probable faulting call.
+
+2. **`RtlEqualString`** - never called anywhere in KexDll before 0028;
+   0028 added it inside the hottest, earliest loader path on an OS
+   where we had no prior proof it behaves. (The suspicion is lower
+   than (1) but it was also unproven-in-context.)
+
+The 0029 "purity" change did not fix the fault because the flags were
+never the crashing part; the walk itself was.
+
+The fix (this patch):
+
+1. **The import walk now uses the exact idiom `KexRewriteImageImport-
+   Directory` (dllrewrt.c) has used since patch 0001**: read the import
+   data directory out of the optional header (`NumberOfRvaAndSizes`
+   check, `DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress`),
+   map it with `RVA_TO_VA`, terminate on `Name == 0`. No ntdll directory
+   API is called at all; the walk touches only memory the loader itself
+   already validated.
+
+2. **Case-insensitive compare is `StringEqualIA`** (KexStrSafe.h), the
+   compare KexDll already uses for import names (dllrewrt.c:908,
+   kexldr.c:210). `RtlEqualString` is gone from this file.
+
+3. **The whole detection is wrapped in `try / except
+   (EXCEPTION_EXECUTE_HANDLER)`**: even if a malformed or unusual image
+   makes some read fault, the handler answers FALSE (not a gpui image)
+   and logs an error event. A detection routine that runs for every
+   process during loader startup must never be able to kill the
+   process it is inspecting. On any fault, the process continues in
+   the pre-0027 state (no gpui hack) rather than dying.
+
+4. **No import-directory images and `NumberOfRvaAndSizes < 2` now
+   return FALSE early** (resource-only / delay-load-only images), the
+   same early-outs dllrewrt.c applies.
+
+Verified on Linux: a Windows-matching PE harness (winnt.h layouts,
+ULONG=32-bit) passes gcc -fsyntax-only for the exact production
+function text, and a behavioral simulation (fake import tables: full
+gpui set, mixed case, chromium-like partial set, no import directory,
+empty import directory) returns TRUE only for the gpui signatures.
+
+Version bumped to **1.2.3.2395** (vautogen.ini and vautogen.h).
+
+Files changed: `KexDll\ashinit.c`, `00-Common Headers\vautogen.h`,
+`01-Development Utilities\vautogen\vautogen.ini` (plus this changelog
+and the readme, delivered with this patch).
+
+by badrelmers

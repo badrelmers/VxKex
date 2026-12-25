@@ -46,6 +46,25 @@
 //                                       depends on being called exactly
 //                                       once per process (the 0028 STATIC
 //                                       array kept flags set across calls).
+//     badrelmers              25-Dec-2026  0030: 0028/0029 broke every
+//                                       VxKex-watched process at startup
+//                                       (STATUS_APP_INIT_FAILURE with
+//                                       UlongParameter 0xc0000142): the
+//                                       import walk used ntdll APIs never
+//                                       before exercised in KexDll's DllMain
+//                                       path (RtlImageDirectoryEntryToData
+//                                       with a NULL Size out-pointer and
+//                                       RtlEqualString), and faulted on
+//                                       real Windows 7 ntdll. The walk is
+//                                       rebuilt on the idiom dllrewrt.c has
+//                                       been using since the first patch -
+//                                       the import data directory mapped
+//                                       by RVA_TO_VA and compared with the
+//                                       in-tree StringEqualIA - and the
+//                                       whole detection is wrapped in an
+//                                       exception guard so a malformed
+//                                       image can never again kill the
+//                                       loader before the app starts.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -158,28 +177,69 @@ STATIC BOOLEAN AshIsGpuiImage(
 	GpuiImports[3].DllName = "dxgi.dll";   GpuiImports[3].Found = FALSE;
 	GpuiImports[4].DllName = "imm32.dll";  GpuiImports[4].Found = FALSE;
 
-	NtHeaders = RtlImageNtHeader(ModuleBase);
+	//
+	// 0030: the 0028/0029 body of this function faulted on real
+	// Windows 7, killing every VxKex-watched process during DllMain
+	// (STATUS_APP_INIT_FAILURE, UlongParameter 0xc0000142 - the user's
+	// Zed/rscode .vxl logs stop right after "Successfully initialized
+	// DLL rewrite subsystem", one step before "App-Specific Hack applied"
+	// would appear). The whole body is now inside an exception guard:
+	// a detection routine that runs for every process in the loader
+	// startup path must never be able to crash the process it is only
+	// inspecting. On any fault we answer FALSE (not a gpui image) and
+	// the process continues normally without the gpui hack.
+	//
 
-	if (NtHeaders == NULL) {
-		return FALSE;
-	}
+	try {
+		PIMAGE_DATA_DIRECTORY ImportDirectory;
+		PIMAGE_OPTIONAL_HEADER OptionalHeader;
 
-	ImportDescriptor = (PIMAGE_IMPORT_DESCRIPTOR) RtlImageDirectoryEntryToData(
-		ModuleBase,
-		TRUE,
-		IMAGE_DIRECTORY_ENTRY_IMPORT,
-		NULL);
+		NtHeaders = RtlImageNtHeader(ModuleBase);
 
-	if (ImportDescriptor == NULL) {
-		return FALSE;
-	}
+		if (NtHeaders == NULL) {
+			return FALSE;
+		}
 
-	{
+		//
+		// 0030: read the import directory exactly the way
+		// KexRewriteImageImportDirectory (dllrewrt.c) has done since
+		// the first patch, instead of calling RtlImageDirectoryEntryToData
+		// (which KexDll had never called on this path before 0028, and
+		// whose 0028 call passed NULL for the Size out-parameter - a
+		// form no other caller in the tree uses; the function is
+		// documented to write through that pointer and the in-tree
+		// callers all pass &Size).
+		//
+
+		OptionalHeader = &NtHeaders->OptionalHeader;
+
+		if (OptionalHeader->NumberOfRvaAndSizes < (IMAGE_DIRECTORY_ENTRY_IMPORT + 1) ||
+			OptionalHeader->DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress == 0) {
+
+			//
+			// No import directory in this image (resource-only or
+			// delay-load-only images) - not a gpui image.
+			//
+
+			return FALSE;
+		}
+
+		ImportDirectory = &OptionalHeader->DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+		ImportDescriptor = (PIMAGE_IMPORT_DESCRIPTOR) RVA_TO_VA(ModuleBase, ImportDirectory->VirtualAddress);
+
+		if (ImportDescriptor->Name == 0) {
+			return FALSE;
+		}
+
 		//
 		// The five imports of gpui's Windows platform. The DLLs may
 		// appear in the table under mixed case (the log shows
 		// "ADVAPI32.dll", "KERNEL32.dll" and "user32.dll" in the same
-		// binary), so compare case-insensitively.
+		// binary), so compare case-insensitively - with StringEqualIA,
+		// the string compare KexDll already uses on import names
+		// (dllrewrt.c, kexldr.c), not RtlEqualString (which 0028
+		// introduced to this file and which ntdll on Win7 executes
+		// on our behalf only rarely before this point).
 		//
 
 		while (ImportDescriptor->Name != 0) {
@@ -194,13 +254,7 @@ STATIC BOOLEAN AshIsGpuiImage(
 			ImportDllName = (PSTR) RVA_TO_VA(ModuleBase, ImportDescriptor->Name);
 
 			for (Index = 0; Index < ARRAYSIZE(GpuiImports); ++Index) {
-				ANSI_STRING Want;
-				ANSI_STRING Have;
-
-				RtlInitAnsiString(&Want, GpuiImports[Index].DllName);
-				RtlInitAnsiString(&Have, ImportDllName);
-
-				if (RtlEqualString(&Want, &Have, TRUE)) {
+				if (StringEqualIA(ImportDllName, GpuiImports[Index].DllName)) {
 					GpuiImports[Index].Found = TRUE;
 					break;
 				}
@@ -214,6 +268,22 @@ STATIC BOOLEAN AshIsGpuiImage(
 				return FALSE;
 			}
 		}
+	} except (EXCEPTION_EXECUTE_HANDLER) {
+		//
+		// Any access violation while reading the image is by definition
+		// not a well-formed gpui import table; answer FALSE and let the
+		// process start normally (it will run without the gpui hack,
+		// the same state as before patch 0027).
+		//
+
+		KexLogErrorEvent(
+			L"gpui detection faulted while inspecting the image at 0x%p; "
+			L"the gpui app-specific hack was skipped for this process. "
+			L"Exception code 0x%08lx.",
+			ModuleBase,
+			GetExceptionCode());
+
+		return FALSE;
 	}
 
 	return TRUE;

@@ -778,3 +778,23 @@ Then:
   those purposes (output DSR sync, a resize small-font step); the
   comments now state what the code actually does. The code itself was
   never wrong - only the citations.
+
+## Patch 0030 notes
+
+- **If build 2394 broke every VxKex-watched application at startup
+  (STATUS_APP_INIT_FAILURE / 0xc0000142, logs end after "Successfully
+  initialized DLL rewrite subsystem")**: 0030 fixes exactly that. The
+  0028 gpui import-signature detection called
+  `RtlImageDirectoryEntryToData` with NULL for the Size out-pointer
+  and used `RtlEqualString`, neither previously exercised anywhere in
+  KexDll's DllMain path; it faulted on real Windows 7 and, because the
+  detection runs for every watched process, it killed them all.
+- The walk is rebuilt on the dllrewrt.c idiom (optional-header data
+  directory + `RVA_TO_VA` + `StringEqualIA`) and the whole detection is
+  inside an exception guard: even a malformed image can no longer take
+  the process down - on a fault the hack is skipped and the process
+  starts normally.
+- After applying 0030 (build 2395) the expected log sequence is:
+  "Successfully initialized DLL rewrite subsystem" ->
+  "App-Specific Hack applied for <exe> (gpui process, Windows 10
+  DWrite)" for Zed/rscode, and normal startup for everything else.
