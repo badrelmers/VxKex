@@ -754,3 +754,17 @@ Then:
    no stray `\` character may appear in the shell's input line.
 6. **If anything still misbehaves**: `KEXCONPTY_DIAG=1` as before and
    send `%TEMP%\KexConPTY-diag-<pid>.log` - it now survives resizes too.
+
+## Patch 0028 notes
+
+- The gpui detection is now **generic** (import signature: dwrite +
+  dcomp + d3d11 + dxgi + imm32 imported by the one binary). Any gpui
+  application - present or future - is covered without editing VxKex.
+- `GPUI_DISABLE_DIRECT_COMPOSITION=1` is set automatically for every
+  detected gpui process; the manual environment variable is no longer
+  required for Zed (it still works if set, simply redundant).
+- Zed terminal: text selection works (the renderer no longer emits a
+  cursor sequence on every poll); scroll-eaten text self-heals (DSR
+  cursor-position verification after each emitted scroll); Ctrl-C
+  aborts cooked-mode prompts like `date` (CTRL_C_EVENT delivered in
+  every mode).

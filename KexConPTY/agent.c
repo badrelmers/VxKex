@@ -90,6 +90,14 @@
 //                                       geometry is actually current, never
 //                                       leaving it smaller than the buffer
 //                                       allows.
+//     badrelmers              28-Dec-2026  0028: initialize the DSR
+//                                       self-check state (see vtoutput.c).
+//									   The resize also adopts the
+//									   small-font trick from winpty
+//									   before shrinking the window, so
+//									   the windowless console's largest
+//									   window is no longer display-
+//									   clamped mid-dance.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -767,6 +775,10 @@ VOID WINAPI EntryPoint(
 	ConPtyAgentState.OutputPipe = GetStdHandle(STD_OUTPUT_HANDLE);
 	ConPtyAgentState.InheritCursorPending = FALSE;
 	ConPtyAgentState.ResizeInProgress = FALSE;
+	ConPtyAgentState.ResyncCount = 0;        // 0028
+	ConPtyAgentState.DsrExpectedRow = 0;     // 0028
+	ConPtyAgentState.DsrExpectedCol = 0;     // 0028
+	ConPtyAgentState.ResyncNeeded = FALSE;   // 0028
 
 	if (ConPtyAgentState.ConOut == INVALID_HANDLE_VALUE ||
 		ConPtyAgentState.ConIn == INVALID_HANDLE_VALUE ||

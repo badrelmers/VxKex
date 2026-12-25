@@ -28,6 +28,13 @@
 //     badrelmers              27-Dec-2026  0027: the ResizeInProgress flag
 //                                       (the output thread skips its polling
 //                                       cycle while a resize dance runs).
+//     badrelmers              28-Dec-2026  0028: the DSR cursor-position
+//                                       self-check fields (the renderer
+//                                       verifies the terminal's cursor
+//                                       after every scroll it emits and
+//                                       forces a full repaint when the
+//                                       terminal desynced) and the resync
+//                                       counter for the diagnostic line.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -75,6 +82,19 @@ typedef struct _CONPTY_AGENT_STATE {
 	                                // the output thread skips its poll while
 	                                // this is set, so it never reads a
 	                                // half-resized console
+	ULONG ResyncCount;             // 0028: cursor resyncs forced so far
+	                                // (terminal desync detected and healed
+	                                // by a full repaint); reported in the
+	                                // diagnostic line
+	SHORT DsrExpectedRow;         // 0028: the row (1-based) the terminal's
+	SHORT DsrExpectedCol;         // cursor is expected to report in its
+	                                // next CPR reply (ESC[6n); 0 row means
+	                                // no check is pending
+	BOOLEAN ResyncNeeded;         // 0028: the CPR reply disagreed - the
+	                                // terminal scrolled more or fewer rows
+	                                // than the renderer emitted; the next
+	                                // output cycle repaints the whole grid
+	                                // and re-adopts the geometry
 } CONPTY_AGENT_STATE;
 
 extern CONPTY_AGENT_STATE ConPtyAgentState;

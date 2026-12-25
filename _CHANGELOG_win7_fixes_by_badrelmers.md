@@ -1709,3 +1709,91 @@ Version bumped to **1.2.3.2392** (vautogen.ini and vautogen.h).
 and the readme, delivered with this patch).
 
 by badrelmers
+
+## Patch 0028 - selection, eaten scrollback text, Ctrl-C in cooked mode, and the generic gpui detection (28-Dec-2026)
+
+Problems reported this round, with the fixes:
+
+1. **Selecting text does not work in the Zed terminal.** The renderer
+   emitted a CUP (cursor position) sequence on *every* 10 ms poll cycle
+   unconditionally - the code comment even said "emitted every cycle;
+   only a handful of bytes and guarantees convergence". A terminal pane
+   which is receiving a non-stop byte stream can never start a mouse
+   selection: every click lands on output that keeps arriving, and the
+   selection is abandoned before it begins. The CUP is now emitted only
+   when the console cursor actually moved since the last reported
+   position (tracked cycle to cycle); an idle terminal is now byte-silent
+   within the poll resolution, and selection works.
+
+2. **Text is eaten by scrolling, and ghost `>` rows become
+   selectable.** The scroll path (linefeeds on the bottom row) is
+   one-way output: the renderer assumed the terminal applied exactly
+   the scroll it emitted. When the terminal's grid and the console's
+   grid desync (a missed or extra row), every subsequent row paints in
+   the wrong place, and the visible symptom is exactly the report:
+   prompt lines whose text disappears leaving bare `>` prompts, which
+   after scrolling away and back become selectable *ghost* rows while
+   real text is not. The renderer now verifies its scrolls with a DSR
+   cursor-position self-check, the same sync technique winpty's
+   Terminal uses after sending lines: every cycle which emits a scroll
+   follows the flush with `ESC[6n`, and the CPR reply (parsed on the
+   input thread) either confirms the terminal cursor is exactly where
+   the cycle left it, or flags a resync - the next output cycle
+   repaints the *entire* grid from the console, the ground truth,
+   healing the divergence. The check also cannot mistake the reply for
+   the INHERIT_CURSOR handshake: the handshake runs at session start
+   and no self-check is pending then (the pending-flag ordering
+   separates the two). Diagnostics: the resync counter appears in the
+   `KEXCONPTY_DIAG` line.
+
+3. **Ctrl-C does not abort `date`'s "Enter the new date" prompt.** The
+   0027 split raised the explicit CTRL_C_EVENT only in raw input mode,
+   trusting the cooked path to derive the signal from the queued key
+   record - the report proves the record's cooked processing does not
+   signal on the agent's console (`date` kept waiting after ^C, echoed
+   as literal `^C` text). The event is now sent in *every* mode (it is
+   what interrupts a cooked read mid-line, ERROR_OPERATION_ABORTED -
+   the faithful conhost behavior for a terminal ^C), and the queued key
+   record is suppressed in cooked processed mode (the event alone is
+   delivered there; this also removes the "^C" echo). Raw mode keeps
+   the record (PSReadLine-style editors process the record themselves)
+   and also gets the event.
+
+4. **The gpui hack is now generic - no more per-app name lists.** The
+   0027 hack matched zed.exe, rscode.exe and Zed's helper names. The
+   detection is now `AshIsGpuiImage`: the import signature of gpui's
+   Windows platform - a binary importing `dwrite.dll`, `dcomp.dll`,
+   `d3d11.dll`, `dxgi.dll` AND `imm32.dll` together (gpui's platform
+   layer links DirectWrite for text, DirectComposition/DXGI/D3D11 for
+   presentation and imm32 for IME in one statically linked Rust
+   binary; no other GUI stack does this - Chromium resolves DWrite
+   dynamically and never imports dcomp directly, Qt/GTK use GDI or
+   ANGLE). Any application built on the gpui framework now gets the
+   Windows 10 DWrite automatically, whatever the executable is called.
+   This is the same philosophy as the Qt6 (`.qtmimed` section) and
+   Godot (`pck` section) detections.
+
+5. **`GPUI_DISABLE_DIRECT_COMPOSITION=1` is now set automatically** for
+   every detected gpui process. gpui's DirectXRenderer reads this
+   variable and uses `IDXGIFactory2::CreateSwapChainForHwnd` instead of
+   the DirectComposition path; the dcomp path cannot work under VxKex
+   (KxDx's DCompositionCreateDevice 1/2/3 decline with E_NOINTERFACE -
+   the API does not exist on Windows 7), while the fallback present
+   path is the one VxKex fully serves (patches 0012/0014). This answers
+   the rscode question: it was dying at exactly the same place zed does
+   without the variable (its 0027 log showed the WinRT UISettings
+   queries succeed and then nothing more - the renderer's dcomp device
+   creation declining silently), so **the answer is yes: same thing,
+   and from this patch on no gpui application needs the variable set by
+   hand.** Zed keeps working whether the user still has it set in the
+   environment or not.
+
+Version bumped to **1.2.3.2393** (vautogen.ini and vautogen.h).
+
+Files changed: `KexDll\ashinit.c`, `KexConPTY\agent.c`,
+`KexConPTY\conptyag.h`, `KexConPTY\vtinput.c`,
+`KexConPTY\vtoutput.c`, `00-Common Headers\vautogen.h`,
+`01-Development Utilities\vautogen\vautogen.ini` (plus this changelog
+and the readme, delivered with this patch).
+
+by badrelmers

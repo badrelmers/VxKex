@@ -98,7 +98,7 @@ STATIC BOOLEAN AshIsZigImage(
 }
 
 //
-// 0027: Zed-family (gpui) process detection. The Zed editor, rscode
+// 0028: Zed-family (gpui) process detection. The Zed editor, rscode
 // (VS Code's workbench rebuilt in Rust on the same gpui framework), and
 // Zed's helper binaries all build on gpui's Windows platform, whose
 // DirectWriteTextSystem requires IDWriteFactory5 from DWriteCreateFactory
@@ -107,27 +107,102 @@ STATIC BOOLEAN AshIsZigImage(
 // E_NOINTERFACE (0x80004002); the whole family gets the Windows 10
 // DWrite now.
 //
+// 0028 removes the name list entirely. A list cannot cover the next
+// gpui-based binary (the user's exact complaint: "can it be done so any
+// app using gpui gets the fix automatically without needing to edit
+// vxkex source code again to add each app name?"). gpui's Windows
+// platform has an import signature which is effectively unique to it
+// among Windows applications: it is the only GUI stack which imports
+// DirectWrite, DirectComposition, Direct3D 11, DXGI AND imm32 from the
+// SAME binary (its platform layer links all of DirectWrite for text,
+// DirectComposition/DXGI/D3D11 for presentation, and imm32 for IME, in
+// one statically-linked Rust binary). Chromium/Electron import those
+// through d3d11.dll+dxgi.dll but talk to DWrite via a dynamically
+// resolved d2d1/dwrite pair and never import dcomp directly; Qt and
+// GTK use GDI or ANGLE. The detection walks the EXE's own import
+// table and looks for all five DLLs; a hit means "gpui platform
+// linked in", whatever the process is called.
+//
 
-STATIC BOOLEAN AshIsGpuiProcess(
-	VOID)
+typedef struct _GPUI_IMPORT_TABLE_ENTRY {
+	PCSTR	DllName;
+	BOOLEAN	Found;
+} GPUI_IMPORT_TABLE_ENTRY;
+
+STATIC BOOLEAN AshIsGpuiImage(
+	IN	PVOID	ModuleBase)
 {
-	STATIC CONST PCWSTR GpuiProcessNames[] = {
-		L"zed.exe",
-		L"zed_editor.exe",
-		L"zed_cli.exe",
-		L"zed_builder.exe",
-		L"rscode.exe",
-	};
-
+	PIMAGE_NT_HEADERS NtHeaders;
+	PIMAGE_IMPORT_DESCRIPTOR ImportDescriptor;
 	ULONG Index;
 
-	for (Index = 0; Index < ARRAYSIZE(GpuiProcessNames); ++Index) {
-		if (AshExeBaseNameIs(GpuiProcessNames[Index])) {
-			return TRUE;
+	NtHeaders = RtlImageNtHeader(ModuleBase);
+
+	if (NtHeaders == NULL) {
+		return FALSE;
+	}
+
+	ImportDescriptor = (PIMAGE_IMPORT_DESCRIPTOR) RtlImageDirectoryEntryToData(
+		ModuleBase,
+		TRUE,
+		IMAGE_DIRECTORY_ENTRY_IMPORT,
+		NULL);
+
+	if (ImportDescriptor == NULL) {
+		return FALSE;
+	}
+
+	{
+		//
+		// The five imports of gpui's Windows platform. The DLLs may
+		// appear in the table under mixed case (the log shows
+		// "ADVAPI32.dll", "KERNEL32.dll" and "user32.dll" in the same
+		// binary), so compare case-insensitively.
+		//
+
+		STATIC GPUI_IMPORT_TABLE_ENTRY GpuiImports[] = {
+			{ "dwrite.dll", FALSE },
+			{ "dcomp.dll",  FALSE },
+			{ "d3d11.dll",  FALSE },
+			{ "dxgi.dll",   FALSE },
+			{ "imm32.dll",  FALSE },
+		};
+
+		while (ImportDescriptor->Name != 0) {
+			PSTR ImportDllName;
+
+			//
+			// The DLL name is an RVA into the image; map it the same
+			// way dllrewrt.c maps the import descriptors themselves
+			// (RVA_TO_VA is defined in kexdllp.h's include chain).
+			//
+
+			ImportDllName = (PSTR) RVA_TO_VA(ModuleBase, ImportDescriptor->Name);
+
+			for (Index = 0; Index < ARRAYSIZE(GpuiImports); ++Index) {
+				ANSI_STRING Want;
+				ANSI_STRING Have;
+
+				RtlInitAnsiString(&Want, GpuiImports[Index].DllName);
+				RtlInitAnsiString(&Have, ImportDllName);
+
+				if (RtlEqualString(&Want, &Have, TRUE)) {
+					GpuiImports[Index].Found = TRUE;
+					break;
+				}
+			}
+
+			++ImportDescriptor;
+		}
+
+		for (Index = 0; Index < ARRAYSIZE(GpuiImports); ++Index) {
+			if (!GpuiImports[Index].Found) {
+				return FALSE;
+			}
 		}
 	}
 
-	return FALSE;
+	return TRUE;
 }
 
 //
@@ -224,7 +299,7 @@ VOID AshInitialize(
 		// Do not use Win10 DWrite; I have heard reports it causes "weird" text.
 		Status = AshSelectDWriteImplementation(DWriteNoImplementation);
 		ASSERT (NT_SUCCESS(Status));
-	} else if (AshIsGpuiProcess()) {
+	} else if (AshIsGpuiImage(NtCurrentPeb()->ImageBaseAddress)) {
 		//
 		// APPSPECIFICHACK: Zed's gpui Windows platform requires
 		// IDWriteFactory5 (font sets, in-memory font loading) from
@@ -249,6 +324,33 @@ VOID AshInitialize(
 		// binaries zed_editor.exe / zed_cli.exe / zed_builder.exe) rather
 		// than the one product name.
 		//
+		// 0028: the match is no longer a name list at all. The detection
+		// is now AshIsGpuiImage (above): the import signature of gpui's
+		// Windows platform (dwrite + dcomp + d3d11 + dxgi + imm32 all
+		// imported by the one binary). Any application built on the
+		// gpui framework now gets the hack automatically, whatever its
+		// executable is called, so no source edit is needed for the next
+		// one. This is the same philosophy as the Qt6 (.qtmimed
+		// section) and Godot ("pck" section) detections above.
+		//
+		// 0028 also sets GPUI_DISABLE_DIRECT_COMPOSITION=1 for the
+		// process. gpui's DirectXRenderer reads this environment
+		// variable and uses IDXGIFactory2::CreateSwapChainForHwnd
+		// instead of the DirectComposition path when it is set; the
+		// DirectComposition path cannot work under VxKex (KxDx's
+		// DCompositionCreateDevice 1/2/3 decline with E_NOINTERFACE,
+		// the API does not exist on Windows 7), while the fallback
+		// present path is the one VxKex fully serves
+		// (dxgifactory.c serves CreateSwapChainForHwnd on a level-1
+		// factory; patch 0012/0014). Zed never worked without this
+		// variable being set by hand; rscode was dying at exactly the
+		// same place (its log shows the WinRT UISettings queries - which
+		// succeed - and then nothing: the renderer's dcomp device
+		// creation declined silently). Setting it here means every
+		// gpui application works out of the box, and the variable is
+		// only ever set for processes which are actually gpui-based,
+		// so nothing else in the system is affected.
+		//
 
 		KexLogInformationEvent(
 			L"App-Specific Hack applied for %s (gpui process, Windows 10 DWrite)",
@@ -256,6 +358,14 @@ VOID AshInitialize(
 
 		Status = AshSelectDWriteImplementation(DWriteWindows10Implementation);
 		ASSERT (NT_SUCCESS(Status));
+
+		RtlInitConstantUnicodeString(&VariableName, L"GPUI_DISABLE_DIRECT_COMPOSITION");
+		RtlInitConstantUnicodeString(&VariableValue, L"1");
+		RtlSetEnvironmentVariable(NULL, &VariableName, &VariableValue);
+
+		KexLogInformationEvent(
+			L"App-Specific Hack: GPUI_DISABLE_DIRECT_COMPOSITION=1 set for %s",
+			KexData->ImageBaseName.Buffer);
 	} else if (KexRtlCurrentProcessBitness() == 64 &&
 			   AshExeBaseNameIs(L"NieR Replicant ver.1.22474487139.exe")) {
 

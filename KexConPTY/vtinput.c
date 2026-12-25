@@ -65,6 +65,20 @@
 //                                       OSC ESC-\ terminator no longer
 //                                       leaks its '\' into the input line
 //                                       as a typed character.
+//     badrelmers              28-Dec-2026  0028: the Ctrl-C split now
+//                                       matches conhost exactly (the
+//                                       cooked-mode record was proven
+//                                       NOT to signal on the agent's
+//                                       console - `date` kept running
+//                                       after ^C - so the event is sent
+//                                       in every mode and the record is
+//                                       suppressed in cooked processed
+//                                       mode, where the event alone is
+//                                       the faithful conhost behavior);
+//                                       and a CPR reply to the renderer's
+//                                       cursor-position self-check is
+//                                       no longer mistaken for the
+//                                       INHERIT_CURSOR handshake reply.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -345,9 +359,11 @@ STATIC VOID VtEmitControlChar(
 	ULONG ControlKeyState;
 	WORD VirtualKey;
 	WCHAR UnicodeChar;
+	BOOLEAN InjectRecord;
 
 	ControlKeyState = LEFT_CTRL_PRESSED;
 	UnicodeChar = (WCHAR) Character;
+	InjectRecord = TRUE;
 
 	switch (Character) {
 	case 0x08:
@@ -381,14 +397,29 @@ STATIC VOID VtEmitControlChar(
 	}
 
 	//
-	// Ctrl-@ (0x00) has no letter; leave the virtual key at zero.
+	// 0028: the Ctrl-C delivery now follows the real conhost split
+	// exactly. GenerateConsoleCtrlEvent delivers CTRL_C_EVENT to every
+	// attached client IMMEDIATELY, interrupting any cooked read in
+	// progress (ERROR_OPERATION_ABORTED) - this is what makes `date`,
+	// `pause`, and every other internal cmd.exe command abort, and what
+	// a real keyboard Ctrl-C does. The 0027 code sent the event ONLY in
+	// raw mode and left the cooked path to the queued key record; the
+	// record's cooked-read processing turned out NOT to raise the signal
+	// on the console the agent owns (the record is simply echoed as
+	// literal "^C" text - the user's `date` session ended with
+	// "Enter the new date: (mm-dd-yy) ^C" and the command kept running),
+	// so the event must be sent in cooked mode too.
 	//
-
-	VtEmitKey(
-		VirtualKey,
-		UnicodeChar,
-		ControlKeyState,
-		0);
+	// To avoid the 0026 double-signal regression (the event aborts a
+	// PowerShell cooked read; the record then arrived on the half-reset
+	// prompt and the prompt swallowed keystrokes), the RECORD is now
+	// suppressed in cooked processed mode: the event alone is the
+	// faithful conhost behavior there (it is also why no "^C" echoes).
+	// Raw mode keeps the record (PSReadLine-style line editors process
+	// the key record themselves; the console derives no signal from it
+	// in that mode) and also gets the event, since raw-mode clients
+	// register no cooked-read abort path at all.
+	//
 
 	if (Character == 0x03) {
 		DWORD Mode;
@@ -397,15 +428,19 @@ STATIC VOID VtEmitControlChar(
 			Mode = 0;
 		}
 
-		if (!(Mode & ENABLE_PROCESSED_INPUT)) {
-			//
-			// Raw-input console: the console will not turn the queued
-			// ^C record into a signal by itself, so raise the event the
-			// way conhost would for a terminal ^C.
-			//
+		GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0);
 
-			GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0);
+		if (Mode & ENABLE_PROCESSED_INPUT) {
+			InjectRecord = FALSE;
 		}
+	}
+
+	if (InjectRecord) {
+		VtEmitKey(
+			VirtualKey,
+			UnicodeChar,
+			ControlKeyState,
+			0);
 	}
 }
 
@@ -528,6 +563,34 @@ STATIC VOID VtDispatchCursorPositionReport(
 	COORD Position;
 
 	if (Row == 0 || Column == 0) {
+		return;
+	}
+
+	//
+	// 0028: the renderer's cursor-position self-check (see vtoutput.c)
+	// sends its own "ESC[6n" after every scroll it emits, and the reply
+	// used to fall through to the INHERIT_CURSOR branch below, moving
+	// the console cursor to a stale position. Serve the self-check
+	// first: when a check is pending, the reply either confirms the
+	// expected position (the terminal's scrollback is in sync) or
+	// flags a resync (the terminal scrolled a different number of rows
+	// than the renderer emitted - every row below the disagreement is
+	// misaligned, which is exactly the "text eaten / wrong text under
+	// the cursor" state). The INHERIT_CURSOR handshake runs at session
+	// start, before any self-check is pending, so ordering alone
+	// separates the two.
+	//
+
+	if (ConPtyAgentState.DsrExpectedRow != 0) {
+		if ((ULONG) (USHORT) ConPtyAgentState.DsrExpectedRow == Row &&
+			(ULONG) (USHORT) ConPtyAgentState.DsrExpectedCol == Column) {
+
+			ConPtyAgentState.DsrExpectedRow = 0;
+		} else {
+			ConPtyAgentState.DsrExpectedRow = 0;
+			ConPtyAgentState.ResyncNeeded = TRUE;
+		}
+
 		return;
 	}
 

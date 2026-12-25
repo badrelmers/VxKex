@@ -160,6 +160,14 @@ STATIC BOOLEAN VtHaveTitle;
 STATIC WCHAR VtLastTitle[VT_MAX_TITLE_CCH];
 
 //
+// 0028: whether this cycle emitted a scroll (linefeeds on the bottom
+// row), and hence whether a cursor-position self-check should be sent
+// after the flush. See VtDetectAndEmitScroll and ConPtyOutputThread.
+//
+
+STATIC BOOLEAN VtScrolledThisCycle;
+
+//
 // 0027: previous console cursor position, tracked cycle to cycle so the
 // cursor row can be force-repainted on a cursor move alone (see
 // VtRenderCycle).
@@ -167,6 +175,14 @@ STATIC WCHAR VtLastTitle[VT_MAX_TITLE_CCH];
 
 STATIC SHORT VtLastCursorX;
 STATIC SHORT VtLastCursorY;
+
+//
+// 0028: the terminal cursor position last REPORTED to the terminal
+// (the CUP only re-occupies the position when it moved).
+//
+
+STATIC SHORT VtLastSentCursorRow;
+STATIC SHORT VtLastSentCursorCol;
 
 //
 // Session lifetime tracking: once a client process has been seen attached
@@ -790,6 +806,18 @@ STATIC VOID VtDetectAndEmitScroll(
                         }
 
                         //
+                        // 0028: a scroll was emitted, so the cycle ends
+                        // with a cursor-position self-check (see
+                        // ConPtyOutputThread). The scrollback itself only
+                        // stays in sync when the terminal applied exactly
+                        // Shift linefeeds to exactly the right screen; the
+                        // check is what detects the cycles where it did
+                        // not (the "text eaten by scrolling" report).
+                        //
+
+                        VtScrolledThisCycle = TRUE;
+
+                        //
                         // Move the previous grid content up by Shift rows and mark the
                         // bottom Shift rows dirty.
                         //
@@ -1101,14 +1129,35 @@ STATIC VOID VtRenderCycle(
         }
 
         //
-        // Position the terminal cursor where the console cursor is. This is
-        // emitted every cycle; it is only a handful of bytes and guarantees
-        // convergence.
+        // Position the terminal cursor where the console cursor is.
+        // 0028: only when it MOVED - the 0027 code emitted this CUP on
+        // every 10 ms cycle unconditionally, so the terminal received a
+        // constant byte stream even while nothing changed, and a
+        // terminal which is receiving output cannot start a mouse
+        // selection (Zed's terminal pane abandoned every selection
+        // attempt: "selecting text does not work... I can select
+        // nothing"). Idling quietly when nothing changed both fixes the
+        // selection and stops the needless redraws.
         //
 
-        VtOutCup(
-                (ULONG) (Info->dwCursorPosition.Y - Info->srWindow.Top) + 1,
-                (ULONG) (Info->dwCursorPosition.X - Info->srWindow.Left) + 1);
+	{
+		SHORT TargetRow;
+		SHORT TargetCol;
+
+		TargetRow = (SHORT) (Info.dwCursorPosition.Y - Info.srWindow.Top) + 1;
+		TargetCol = (SHORT) (Info.dwCursorPosition.X - Info.srWindow.Left) + 1;
+
+		if (TargetRow != VtLastSentCursorRow ||
+			TargetCol != VtLastSentCursorCol) {
+
+			if (TargetRow > 0 && TargetCol > 0) {
+				VtOutCup((ULONG) TargetRow, (ULONG) TargetCol);
+
+				VtLastSentCursorRow = TargetRow;
+				VtLastSentCursorCol = TargetCol;
+			}
+		}
+	}
 
         //
         // Update the previous grid.
@@ -1170,6 +1219,23 @@ DWORD WINAPI ConPtyOutputThread(
 		ULONG OutputBytes;
 
                 Sleep(VT_OUTPUT_POLL_MS);
+
+                //
+                // 0028: a CPR reply disagreed with the renderer's
+                // expectation (the terminal's grid no longer lines up
+                // with the console's, the "text eaten by scrolling"
+                // state). Repaint the whole grid and re-adopt the
+                // geometry this cycle, so every row the terminal shows
+                // is rebuilt from the console - the ground truth - from
+                // scratch. This runs BEFORE the geometry poll so the
+                // repaint happens on the cycle which noticed it.
+                //
+
+                if (ConPtyAgentState.ResyncNeeded) {
+                        VtDirtyAllRows();
+                        ConPtyAgentState.ResyncNeeded = FALSE;
+                        ++ConPtyAgentState.ResyncCount;
+                }
 
                 //
                 // 0027: while a resize dance is running (see
@@ -1329,6 +1395,51 @@ DWORD WINAPI ConPtyOutputThread(
                 if (VtOutUsed != 0) {
                         ConPtyWriteOutput(VtOut, VtOutUsed);
                         VtOutUsed = 0;
+                }
+
+                //
+                // 0028: the scroll self-check. A cycle which emitted a
+                // scroll (linefeeds on the bottom row) follows the flush
+                // with a cursor-position request ("ESC[6n"); the reply -
+                // which arrives on the input thread within milliseconds -
+                // either confirms the terminal cursor is where the cycle
+                // left it (vtinput.c clears the expectation) or flags a
+                // resync (the terminal scrolled a different number of rows
+                // than emitted: every row below the disagreement is
+                // misaligned; the next cycle repaints the whole grid).
+                //
+                // The check verifies the terminal applied the scroll
+                // exactly as intended, which no amount of one-way output
+                // can: it is the same DSR-based sync winpty's Terminal
+                // performs after sending lines. The expected position is
+                // where this cycle's final CUP left the terminal cursor
+                // (the console cursor mapped into the window); the reply
+                // must repeat it exactly. A reply of anything else means
+                // the terminal's view of the screen diverged - the state
+                // where Zed's terminal eats lines the console still
+                // shows, and shows selectable ghost rows where none
+                // exist.
+                //
+
+                if (VtScrolledThisCycle) {
+                        VtScrolledThisCycle = FALSE;
+
+                        if (ConPtyAgentState.DsrExpectedRow == 0) {
+                                SHORT ExpectedRow;
+                                SHORT ExpectedCol;
+
+                                ExpectedRow = (SHORT) (Info.dwCursorPosition.Y - Info.srWindow.Top) + 1;
+                                ExpectedCol = (SHORT) (Info.dwCursorPosition.X - Info.srWindow.Left) + 1;
+
+                                if (ExpectedRow > 0 && ExpectedCol > 0) {
+                                        ConPtyAgentState.DsrExpectedRow = ExpectedRow;
+                                        ConPtyAgentState.DsrExpectedCol = ExpectedCol;
+
+                                        ConPtyWriteOutput(
+                                                (CONST BYTE *) "\x1b[6n",
+                                                5);
+                                }
+                        }
                 }
 
                 //
