@@ -97,6 +97,17 @@
 //                                       cursor moves, covering every
 //                                       echo path including a fresh
 //                                       session's first keystrokes.
+//     badrelmers              25-Dec-2026  0029: the 0028 cursor-CUP block
+//                                       used '.' on a pointer parameter
+//                                       (Info, a PCONSOLE_SCREEN_BUFFER_INFO)
+//                                       - MSVC error C2231, the whole
+//                                       KexConPTY failed to build.
+//                                       Fixed to '->'. Same fix in the
+//                                       0028 comment claiming winpty
+//                                       DSR-syncs output: winpty's DSR
+//                                       is INPUT framing (Agent.cc),
+//                                       this self-check is our own
+//                                       technique, stated as such now.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -1144,8 +1155,8 @@ STATIC VOID VtRenderCycle(
 		SHORT TargetRow;
 		SHORT TargetCol;
 
-		TargetRow = (SHORT) (Info.dwCursorPosition.Y - Info.srWindow.Top) + 1;
-		TargetCol = (SHORT) (Info.dwCursorPosition.X - Info.srWindow.Left) + 1;
+		TargetRow = (SHORT) (Info->dwCursorPosition.Y - Info->srWindow.Top) + 1;
+		TargetCol = (SHORT) (Info->dwCursorPosition.X - Info->srWindow.Left) + 1;
 
 		if (TargetRow != VtLastSentCursorRow ||
 			TargetCol != VtLastSentCursorCol) {
@@ -1410,9 +1421,12 @@ DWORD WINAPI ConPtyOutputThread(
                 //
                 // The check verifies the terminal applied the scroll
                 // exactly as intended, which no amount of one-way output
-                // can: it is the same DSR-based sync winpty's Terminal
-                // performs after sending lines. The expected position is
-                // where this cycle's final CUP left the terminal cursor
+                // can. (winpty uses a DSR on the INPUT side, to frame
+                // complete keypresses - Agent.cc sendDsr; this check uses
+                // the same request for a different purpose, verifying the
+                // OUTPUT side's scroll application.) The expected
+                // position is where this cycle's final CUP left the
+                // terminal cursor
                 // (the console cursor mapped into the window); the reply
                 // must repeat it exactly. A reply of anything else means
                 // the terminal's view of the screen diverged - the state

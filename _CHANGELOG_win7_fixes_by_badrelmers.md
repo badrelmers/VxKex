@@ -1797,3 +1797,52 @@ Files changed: `KexDll\ashinit.c`, `KexConPTY\agent.c`,
 and the readme, delivered with this patch).
 
 by badrelmers
+
+<!-- 0029 starts here -->
+
+## Patch 0029 - the 0028 build failure and two honest-comment fixes (25-Dec-2026)
+
+The 0028 patch did not compile: `VtRenderCycle`'s new cursor-CUP block
+used `.` on `Info` (a `PCONSOLE_SCREEN_BUFFER_INFO` - a pointer), so
+MSVC reported C2231 four times and the whole `KexConPTY` project failed
+to build. `VtRenderCycle` receives the pointer; `ConPtyOutputThread`'s
+stack struct is where the same dotted code is legitimate.
+
+1. **C2231 fixed**: the four accesses are `Info->dwCursorPosition` and
+   `Info->srWindow` now. The patch contains no other compile errors:
+   the same dotted accesses in `ConPtyOutputThread` operate on a stack
+   struct (correct there), and `vtinput.c` / `agent.c` / `conptyag.h` /
+   `ashinit.c` were audited line by line for the same class of mistake
+   (declarations vs usage) and are clean.
+
+2. **A false citation removed from `agent.c`**: the 0028 header comment
+   claimed the resize "adopts the small-font trick from winpty before
+   shrinking the window" - no such code exists anywhere in `agent.c`.
+   winpty does have a small-font step (`Scraper.cc`), but it was never
+   ported; the comment is gone. Code claims only what the code does.
+
+3. **A false citation corrected in `vtoutput.c`**: the 0028 DSR
+   self-check comment claimed this is "the same DSR-based sync winpty's
+   Terminal performs after sending lines". That is not what winpty
+   does: its `Agent::sendDsr` (Agent.cc) sends `ESC[6n` on the *input*
+   side, to frame complete keypress escape sequences, not to verify
+   output sync. The 0029 self-check is our own technique (informed by
+   the same DSR request); the comment now states that accurately, and
+   the revision history in the file says the same.
+
+4. **`AshIsGpuiImage` is now a pure function**: the 0028 version kept
+   its per-DLL "found" flags in the STATIC descriptor array, so the
+   flags stayed set after the first call - a second call would have
+   answered TRUE for any image. The function is called once today (from
+   `AshInitialize`), so this was latent, not live, but a detection
+   routine should not depend on its call count; the flags live on the
+   stack now, per call.
+
+Version bumped to **1.2.3.2394** (vautogen.ini and vautogen.h).
+
+Files changed: `KexConPTY\vtoutput.c`, `KexConPTY\agent.c`,
+`KexDll\ashinit.c`, `00-Common Headers\vautogen.h`,
+`01-Development Utilities\vautogen\vautogen.ini` (plus this changelog
+and the readme, delivered with this patch).
+
+by badrelmers

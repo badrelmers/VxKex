@@ -768,3 +768,13 @@ Then:
   cursor-position verification after each emitted scroll); Ctrl-C
   aborts cooked-mode prompts like `date` (CTRL_C_EVENT delivered in
   every mode).
+
+## Patch 0029 notes
+
+- **If 0028's zip was applied and the build failed with C2231 in
+  `vtoutput.c` (1147/1148)**: 0029 fixes exactly that - apply this
+  patch on top and rebuild; the rest of 0028 was audited and is clean.
+- Two 0028 comments cited winpty for techniques it does not use for
+  those purposes (output DSR sync, a resize small-font step); the
+  comments now state what the code actually does. The code itself was
+  never wrong - only the citations.

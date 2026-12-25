@@ -40,6 +40,12 @@
 //                                       rebuilt in Rust on gpui) died with
 //                                       the same E_NOINTERFACE panic
 //                                       because only "zed.exe" was matched.
+//     badrelmers              25-Dec-2026  0029: AshIsGpuiImage is now pure
+//                                       - the "found" flags live on the
+//                                       stack, so the detection no longer
+//                                       depends on being called exactly
+//                                       once per process (the 0028 STATIC
+//                                       array kept flags set across calls).
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -134,7 +140,23 @@ STATIC BOOLEAN AshIsGpuiImage(
 {
 	PIMAGE_NT_HEADERS NtHeaders;
 	PIMAGE_IMPORT_DESCRIPTOR ImportDescriptor;
+	GPUI_IMPORT_TABLE_ENTRY GpuiImports[5];
 	ULONG Index;
+
+	//
+	// 0029: the "found" flags are stack locals initialized per call.
+	// The 0028 version kept them in the STATIC array, so a second call
+	// would have returned TRUE for any image (the flags stayed set from
+	// the first call). The function is only called once today (from
+	// AshInitialize), but a pure function is the correct shape for a
+	// detection routine.
+	//
+
+	GpuiImports[0].DllName = "dwrite.dll"; GpuiImports[0].Found = FALSE;
+	GpuiImports[1].DllName = "dcomp.dll";  GpuiImports[1].Found = FALSE;
+	GpuiImports[2].DllName = "d3d11.dll";  GpuiImports[2].Found = FALSE;
+	GpuiImports[3].DllName = "dxgi.dll";   GpuiImports[3].Found = FALSE;
+	GpuiImports[4].DllName = "imm32.dll";  GpuiImports[4].Found = FALSE;
 
 	NtHeaders = RtlImageNtHeader(ModuleBase);
 
@@ -159,14 +181,6 @@ STATIC BOOLEAN AshIsGpuiImage(
 		// "ADVAPI32.dll", "KERNEL32.dll" and "user32.dll" in the same
 		// binary), so compare case-insensitively.
 		//
-
-		STATIC GPUI_IMPORT_TABLE_ENTRY GpuiImports[] = {
-			{ "dwrite.dll", FALSE },
-			{ "dcomp.dll",  FALSE },
-			{ "d3d11.dll",  FALSE },
-			{ "dxgi.dll",   FALSE },
-			{ "imm32.dll",  FALSE },
-		};
 
 		while (ImportDescriptor->Name != 0) {
 			PSTR ImportDllName;

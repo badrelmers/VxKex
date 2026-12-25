@@ -92,12 +92,6 @@
 //                                       allows.
 //     badrelmers              28-Dec-2026  0028: initialize the DSR
 //                                       self-check state (see vtoutput.c).
-//									   The resize also adopts the
-//									   small-font trick from winpty
-//									   before shrinking the window, so
-//									   the windowless console's largest
-//									   window is no longer display-
-//									   clamped mid-dance.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
