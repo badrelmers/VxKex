@@ -19,6 +19,30 @@
 // Revision History:
 //
 //     vxiiduu               11-Jul-2026  Initial creation.
+//     badrelmers              25-Dec-2026  0031: wglCreateContextAttribsARB
+//                                       is now resolved through a
+//                                       temporary bootstrap context when
+//                                       the direct lookup fails (on
+//                                       Windows 7, wglGetProcAddress can
+//                                       only reach the ICD once a context
+//                                       is current on the calling
+//                                       thread; a program whose FIRST
+//                                       context creation goes through
+//                                       wglCreateContextAttribsARB -
+//                                       ferrite, any loader which skips
+//                                       the GLFW-style dummy context -
+//                                       got NULL even though the NVIDIA
+//                                       ICD supports the extension), and
+//                                       a driver without the entry point
+//                                       is answered with a plain
+//                                       wglCreateContext compatibility
+//                                       context instead of a trampoline
+//                                       which always fails: returning NULL
+//                                       here is strictly worse than not
+//                                       serving the trampoline at all,
+//                                       because callers which check the
+//                                       pointer fall back to
+//                                       wglCreateContext and run fine.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -354,6 +378,8 @@ KXDXAPI HGLRC WINAPI Ext_wglCreateContextAttribsARB(
 	ULONG DriverMajor;
 	ULONG DriverMinor;
 	ULONG Candidate;
+	HGLRC TemporaryContext;
+	BOOL TemporaryCurrent;
 
 	MajorVersion = 0;
 	MinorVersion = 0;
@@ -399,14 +425,78 @@ KXDXAPI HGLRC WINAPI Ext_wglCreateContextAttribsARB(
 	Proc = wglGetProcAddress("wglCreateContextAttribsARB");
 
 	if (Proc == NULL) {
-		KexLogErrorEvent(
-			L"wglCreateContextAttribsARB could not be resolved from the "
-			L"OpenGL driver, so the versioned context request for "
-			L"OpenGL %lu.%lu cannot be served.",
-			MajorVersion,
-			MinorVersion);
+		//
+		// 0031: on Windows 7, wglGetProcAddress only answers ICD
+		// extensions once a context is current on the calling thread
+		// (opengl32 forwards the lookup through the current ICD
+		// context). A program whose first context creation goes
+		// through this entry point - no context current yet - gets
+		// NULL here even though the driver supports the extension
+		// (ferrite, any loader which skips the GLFW-style dummy
+		// context). Create a temporary context on the caller's DC,
+		// make it current so the driver becomes reachable, resolve
+		// the entry point, and unwind. The resolved address stays
+		// valid afterwards: the ICD resolves it per process.
+		//
 
-		return NULL;
+		TemporaryContext = wglCreateContext(DeviceContext);
+
+		if (TemporaryContext != NULL) {
+			TemporaryCurrent = wglMakeCurrent(
+				DeviceContext,
+				TemporaryContext);
+
+			if (TemporaryCurrent) {
+				Proc = wglGetProcAddress(
+					"wglCreateContextAttribsARB");
+				wglMakeCurrent(NULL, NULL);
+			}
+
+			wglDeleteContext(TemporaryContext);
+		}
+
+		if (Proc != NULL) {
+			KexLogInformationEvent(
+				L"wglCreateContextAttribsARB was not reachable before a "
+				L"context was made current (a Windows 7 limitation of "
+				L"wglGetProcAddress); it was resolved through a temporary "
+				L"bootstrap context and is now available.");
+		}
+	}
+
+	if (Proc == NULL) {
+		//
+		// 0031: no driver entry point even after the bootstrap.
+		// Serving a trampoline which always returns NULL is strictly
+		// worse than not serving one: callers which resolve the name
+		// through wglGetProcAddress check the pointer and fall back
+		// to plain wglCreateContext when it is missing, and those
+		// fallbacks run fine on the compatibility profile (upstream
+		// VxKex answered this case the same way wglGetProcAddress
+		// itself would - NULL - and ferrite ran; the trampoline made
+		// it exit with "context creation failed" instead). Create
+		// the context the plain way, sharing with the caller's
+		// context if one was given, and log what was served so the
+		// log explains the compatibility-profile context an
+		// application ends up with.
+		//
+
+		Context = wglCreateContext(DeviceContext);
+
+		if (Context != NULL && ShareContext != NULL) {
+			wglShareLists(ShareContext, Context);
+		}
+
+		KexLogWarningEvent(
+			L"wglCreateContextAttribsARB is not available from the OpenGL "
+			L"driver (no context could reach the ICD to resolve it); the "
+			L"versioned context request for OpenGL %lu.%lu was served as a "
+			L"plain compatibility-profile context%s.",
+			MajorVersion,
+			MinorVersion,
+			Context != NULL ? L"" : L" (creation failed)");
+
+		return Context;
 	}
 
 	Context = ((PFN_WGLCREATECONTEXTATTRIBSARB) Proc)(

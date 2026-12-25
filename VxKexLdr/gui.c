@@ -57,6 +57,8 @@ STATIC INT_PTR CALLBACK MoreOptionsDlgProc(
 			KexData->IfeoParameters.DisableConPTY = !!Button_GetCheck(ControlWindow);
 		} else if (ControlId == IDC_DISABLECONENHANCE) {
 			KexData->IfeoParameters.DisableConsoleEnhancements = !!Button_GetCheck(ControlWindow);
+		} else if (ControlId == IDC_DISABLEDIRECTMANIP) {
+			KexData->IfeoParameters.DisableDirectManipulation = !!Button_GetCheck(ControlWindow);
 		} else {
 			return FALSE;
 		}

@@ -6,12 +6,39 @@ This is the documentation for the win7-fixes patch series. See
 ## What this is
 
 A series of patches on top of upstream VxKex 1.2.3.2383 (commit `c8cc15d`)
-which makes modern applications start and work on Windows 7:
+which makes modern applications start and work on Windows 7. The big
+technologies added by the series:
 
-- **ConPTY** (the Windows 10 pseudo console) - makes Zed's and VS Code's
-  integrated terminals work (patch 0001, plus the terminal-crash fixes
-  0017, 0020 and 0021: the agent ships, resize/close no longer fault, and
-  `UpdateProcThreadAttribute` accepts both HPCON conventions).
+- **ConPTY** (the Windows 10 pseudo console) - a complete, native pseudo
+  console for Windows 7: the `CreatePseudoConsole` API family in KxBase,
+  the `KexConPTY.exe` agent (a windowless Win32 console scraped and
+  translated to VT at winpty's 25 ms cadence), the VT input parser and
+  the client spawn/attach dance. It is what makes the integrated
+  terminals of Zed, rscode and every ConPTY-aware host work
+  (patch 0001 and the terminal rounds 0017-0028, hardened in 0031).
+- **WGL/OpenGL interposition** - kxdx serves the core `wgl` entry points
+  and translates versioned/context-attribs requests for Windows 7
+  drivers (core profile without a version, the Win7 `wglGetProcAddress`
+  needs-a-current-context limitation, and the legacy swap chain flags),
+  so OpenGL 3.x/4.x apps written for Win8+ semantics create contexts on
+  Win7 (patches 0012-0015, ferrite's first-context case fixed in 0031).
+- **Windows 10 DirectWrite for gpui applications** - the App-Specific
+  Hack selects the `dwrw10.dll` shipped with VxKex for processes
+  detected as gpui (the generic import-signature detection of 0028:
+  dwrite + dcomp + d3d11 + dxgi + imm32 in one binary), so Zed, rscode
+  and every future gpui app get the `IDWriteFactory5` surface their text
+  system requires (patch 0009, generalized in 0027/0028).
+- **DirectComposition handling** - gpui's DirectComposition present path
+  cannot work on Windows 7 (no DWM visual tree channel), so KxDx answers
+  `DCompositionCreateDevice*` with a clean `E_NOINTERFACE` and the ASH
+  auto-sets `GPUI_DISABLE_DIRECT_COMPOSITION=1` for gpui processes,
+  which routes their renderer to `CreateSwapChainForHwnd` - a path
+  VxKex fully serves. See `__badrelmers/README-DCOMP.md` (patch 0028).
+- **Direct Manipulation** - the `DirectManipulationManager` COM classes
+  which modern touch-aware apps create for every window, served as an
+  inert in-process stub inside KxCom on every CoCreateInstance path, so
+  startup succeeds with no foreign stub DLL or registry entry needed
+  (patches 0016 and 0018; the GUI option is persisted since 0031).
 - **D3D11 WinRT interop** - `CreateDirect3D11DeviceFromDXGIDevice`, used by
   Zed's GPU stack (patches 0001-0002).
 - **CoreMessaging** - `CreateDispatcherQueueController`, used by
@@ -22,14 +49,13 @@ which makes modern applications start and work on Windows 7:
   capture (patch 0004).
 - **Storage streams** - `CreateRandomAccessStreamOnFile` and its two
   sibling exports, used by NoteCraft's print pipeline (patch 0004).
-- **Direct Manipulation** - the `DirectManipulationManager` COM classes
-  which Zed creates for every window, served inside KxCom on every
-  CoCreateInstance path so startup succeeds and no foreign stub DLL or
-  registry entry is needed (patches 0016 and 0018).
 
-Additional per-topic documentation: `README-CONPTY.md` (ConPTY and the
-D3D11 interop, at the repository root) and
-`README-COREMESSAGING.md` (patch 3, delivered alongside patch 3).
+Additional per-topic documentation, in the `__badrelmers` folder:
+`README-CONPTY.md` (the ConPTY architecture and the D3D11 interop),
+`README-COREMESSAGING.md` (the DispatcherQueue round),
+`README-DMANIP.md` (the Direct Manipulation round) and
+`README-DCOMP.md` (DirectComposition: what it is, how the fork handles
+it, and why it has no disable option).
 
 ## How to apply
 
@@ -798,3 +824,45 @@ Then:
   "Successfully initialized DLL rewrite subsystem" ->
   "App-Specific Hack applied for <exe> (gpui process, Windows 10
   DWrite)" for Zed/rscode, and normal startup for everything else.
+
+## Testing after patch 0031
+
+1. **Ferrite** (`ferrite-portable-windows-x64\ferrite.exe`, VxKex
+   enabled): it must start and render again. The regression was in
+   the WGL trampoline (patch 0014's logging interposition):
+   `wglGetProcAddress("wglCreateContextAttribsARB")` returns NULL on
+   Windows 7 until a context is current, and ferrite creates its FIRST
+   context through `wglCreateContextAttribsARB` - upstream VxKex
+   answered NULL here (apps fall back to plain `wglCreateContext` and
+   run), while our trampoline answered NULL *after* being called, and
+   ferrite exited. 0031 bootstraps a temporary context to resolve the
+   driver entry point, and if even that fails, serves a plain
+   compatibility-profile context instead of failing. The log shows
+   either the bootstrap information event or the fallback warning.
+2. **The "Disable Direct Manipulation support" checkbox must now
+   persist**: check it in the Explorer property sheet (or the VxKexLdr
+   "More options" panel - its handler was missing entirely and is now
+   wired too), OK/Apply, reopen - still checked; uncheck, OK, reopen -
+   unchecked. The value travels through the whole chain now:
+   checkbox -> configuration -> elevated KexCfg handoff
+   (`/DISABLEDIRECTMANIPULATION:<boolean>`, new parameter) ->
+   registry. The 0016 delivery documented the parameter but never
+   implemented it - the GUI wrote it nowhere.
+3. **The terminal cursor must sit where the console cursor is**: open
+   a Zed terminal with a four-line shell banner - the cursor belongs
+   next to the prompt, not on the last row. The renderer now ends
+   every cycle which produced output with a CUP to the console cursor
+   (row repaints park the cursor mid-screen; previously a cycle which
+   repainted but whose console cursor didn't move could skip the final
+   CUP and leave the terminal cursor parked on the bottom row).
+4. **Idle CPU**: an idle terminal (Zed or rscode, nothing happening)
+   must drop from the constant ~4% to noise: the poll is 25 ms (winpty
+   parity, was 10 ms) and a cycle whose cursor, window and geometry
+   are unchanged skips the full-screen `ReadConsoleOutputW` + diff
+   entirely (a full scrape still runs every ~200 ms for in-place
+   redraws). Typing must still render within a frame.
+5. **Selection in the Zed terminal** should not regress (idle cycles
+   are still byte-silent); if the first-rows-only selection quirk is
+   still there, set `KEXCONPTY_DIAG=1`, reproduce it, and send
+   `%TEMP%\KexConPTY-diag-<pid>.log` - the per-cycle geometry, cursor
+   and grid data is what will pin it.

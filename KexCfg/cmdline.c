@@ -15,6 +15,8 @@ STATIC VOID DisplayHelpMessage(
                 L"/DISABLEFORCHILD:<boolean> - Configures whether VxKex will be enabled or disabled for child processes\r\n"
                 L"/DISABLEAPPSPECIFIC:<boolean> - Configures whether app-specific hacks will be used\r\n"
                 L"/DISABLECONENHANCE:<boolean> - Configures whether console enhancements (ANSI) are enabled\r\n"
+                L"/DISABLECONPTY:<boolean> - Configures whether the ConPTY (pseudo console) implementation is enabled\r\n"
+                L"/DISABLEDIRECTMANIPULATION:<boolean> - Configures whether the Direct Manipulation stub is enabled\r\n"
                 L"/WINVERSPOOF:<decimal or string> - Configures the spoofed Windows version\r\n"
                 L"/STRONGSPOOF:<hexadecimal flags> - Configures options for strong version spoofing\r\n"
                 L"/TLSFORCEENABLE:<hexadecimal flags> - SP_PROT_* flags for TLS protocols to forcibly enable (KxSChanl only)\r\n"
@@ -350,7 +352,8 @@ VOID KexCfgHandleCommandLine(
 
         //
         // Handle the /ENABLE, /DISABLEFORCHILD, /DISABLEAPPSPECIFIC,
-        // /DISABLECONENHANCE, and /DISABLECONPTY boolean parameters.
+        // /DISABLECONENHANCE, /DISABLECONPTY, and
+        // /DISABLEDIRECTMANIPULATION boolean parameters.
         //
 
         Parameter = StringFindI(CommandLine, L"/ENABLE:");
@@ -388,6 +391,14 @@ VOID KexCfgHandleCommandLine(
                 Parameter += StringLiteralLength(L"/DISABLECONPTY:");
 
                 Configuration.IfeoParameters.DisableConPTY =
+                        KexCfgParseBooleanParameter(Parameter);
+        }
+
+        Parameter = StringFindI(CommandLine, L"/DISABLEDIRECTMANIPULATION:");
+        if (Parameter) {
+                Parameter += StringLiteralLength(L"/DISABLEDIRECTMANIPULATION:");
+
+                Configuration.IfeoParameters.DisableDirectManipulation =
                         KexCfgParseBooleanParameter(Parameter);
         }
 

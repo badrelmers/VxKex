@@ -108,6 +108,26 @@
 //                                       is INPUT framing (Agent.cc),
 //                                       this self-check is our own
 //                                       technique, stated as such now.
+//     badrelmers              25-Dec-2026  0031: the poll interval is 25 ms
+//                                       (winpty's value, Agent.cc
+//                                       setPollInterval(25)) and the grid
+//                                       read and diff are skipped when
+//                                       the console's cursor, window and
+//                                       buffer geometry are unchanged
+//                                       since the previous poll (a full
+//                                       scrape still runs every 200 ms
+//                                       at worst); and the end-of-cycle
+//                                       CUP is now emitted whenever the
+//                                       cycle produced any output at
+//                                       all, not only when the console
+//                                       cursor moved - row repaints
+//                                       park the terminal cursor on the
+//                                       last repainted row (usually the
+//                                       bottom row), and an output cycle
+//                                       which does not re-send the CUP
+//                                       leaves it parked there, which
+//                                       was the "terminal cursor always
+//                                       on the last line" report.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -127,7 +147,38 @@
 #endif
 
 #define VT_OUTPUT_INITIAL_CB (64 * 1024)
-#define VT_OUTPUT_POLL_MS 10
+
+//
+// 0031: 25 ms, the interval winpty has polled at since its first
+// release (Agent.cc: setPollInterval(25)). The old 10 ms woke the
+// agent 100 times per second and read and compared the entire
+// visible grid on every wakeup, which measured as a constant few
+// percent of CPU on an otherwise idle machine (rscode's terminal,
+// reported as "4% CPU while nothing is happening"). 25 ms still
+// updates the screen 40 times per second, which is faster than any
+// interactive console produces user-visible output; the worst a user
+// can notice is that a single keystroke's echo lands within 25 ms
+// instead of within 10 ms - both are under a frame.
+//
+
+#define VT_OUTPUT_POLL_MS 25
+
+//
+// 0031: the cheap poll. Every cycle first compares the console
+// cursor position, the window rectangle and the buffer geometry
+// against the previous poll; if nothing moved, the
+// ReadConsoleOutputW grid read and the row diff are skipped for
+// this cycle. Console output which reaches the user moves the
+// cursor (cooked and raw writes advance it; scroll moves the
+// window), so the fast path misses nothing interactive; output
+// which only rewrites cells in place without moving the cursor
+// (progress spinners, WriteConsoleOutput* animation) is picked up
+// by the periodic full scrape, which runs at least every
+// VT_FULL_SCRAPE_MAX_CYCLES.
+//
+
+#define VT_FULL_SCRAPE_MAX_CYCLES 8
+
 #define VT_TITLE_POLL_CYCLES 12
 #define VT_CURSORINFO_POLL_CYCLES 5
 #define VT_CLIENTCOUNT_POLL_CYCLES 50
@@ -194,6 +245,23 @@ STATIC SHORT VtLastCursorY;
 
 STATIC SHORT VtLastSentCursorRow;
 STATIC SHORT VtLastSentCursorCol;
+
+//
+// 0031: the state of the previous cheap poll (cursor, window
+// rectangle, buffer geometry) and the cycle of the last full grid
+// read. See ConPtyOutputThread for the fast path which uses them.
+//
+
+STATIC SHORT VtLastPollCursorX;
+STATIC SHORT VtLastPollCursorY;
+STATIC SHORT VtLastPollWindowLeft;
+STATIC SHORT VtLastPollWindowTop;
+STATIC SHORT VtLastPollWindowRight;
+STATIC SHORT VtLastPollWindowBottom;
+STATIC SHORT VtLastPollBufferWidth;
+STATIC SHORT VtLastPollBufferHeight;
+STATIC ULONG VtLastFullScrapeCycle;
+STATIC BOOLEAN VtPollStateValid;
 
 //
 // Session lifetime tracking: once a client process has been seen attached
@@ -1158,15 +1226,55 @@ STATIC VOID VtRenderCycle(
 		TargetRow = (SHORT) (Info->dwCursorPosition.Y - Info->srWindow.Top) + 1;
 		TargetCol = (SHORT) (Info->dwCursorPosition.X - Info->srWindow.Left) + 1;
 
-		if (TargetRow != VtLastSentCursorRow ||
+		//
+		// 0031: the target is clamped into the grid now; a CUP beyond
+		// the screen edge is undefined in terminals (some park the
+		// cursor at the bottom edge, some ignore the sequence).
+		//
+
+		if (TargetRow < 1) {
+			TargetRow = 1;
+		}
+
+		if (TargetRow > VtHeight) {
+			TargetRow = VtHeight;
+		}
+
+		if (TargetCol < 1) {
+			TargetCol = 1;
+		}
+
+		if (TargetCol > VtWidth) {
+			TargetCol = VtWidth;
+		}
+
+		//
+		// 0031: the CUP is emitted whenever the console cursor moved,
+		// AND whenever the cycle emitted anything at all. Row
+		// repaints address rows with absolute CUPs, so an output
+		// cycle moves the terminal cursor around; the last row
+		// repaint parks it on the last repainted row - usually the
+		// bottom row (the dirty rows after a scroll, or the full
+		// repaint of a fresh session). A cycle which emits output
+		// but skips the final CUP (which the 0028 "only when it
+		// moved" rule allowed whenever the console cursor was at
+		// the same position as the stale cached one - e.g. after a
+		// resize or a scroll) leaves the terminal cursor parked on
+		// the bottom row while the console cursor is four lines up:
+		// exactly the "cursor always shows up at the end of the
+		// terminal, in the last line, even with only 4 lines in
+		// screen" report. A cycle which emitted nothing stays
+		// byte-silent, preserving the 0028 property which lets the
+		// terminal start mouse selections on an idle console.
+		//
+
+		if (VtOutUsed != 0 || TargetRow != VtLastSentCursorRow ||
 			TargetCol != VtLastSentCursorCol) {
 
-			if (TargetRow > 0 && TargetCol > 0) {
-				VtOutCup((ULONG) TargetRow, (ULONG) TargetCol);
+			VtOutCup((ULONG) TargetRow, (ULONG) TargetCol);
 
-				VtLastSentCursorRow = TargetRow;
-				VtLastSentCursorCol = TargetCol;
-			}
+			VtLastSentCursorRow = TargetRow;
+			VtLastSentCursorCol = TargetCol;
 		}
 	}
 
@@ -1228,6 +1336,7 @@ DWORD WINAPI ConPtyOutputThread(
                 SHORT WindowWidth;
                 SHORT WindowHeight;
 		ULONG OutputBytes;
+                BOOLEAN SkipRender;
 
                 Sleep(VT_OUTPUT_POLL_MS);
 
@@ -1246,6 +1355,15 @@ DWORD WINAPI ConPtyOutputThread(
                         VtDirtyAllRows();
                         ConPtyAgentState.ResyncNeeded = FALSE;
                         ++ConPtyAgentState.ResyncCount;
+
+                        //
+                        // 0031: the full repaint this cycle requires
+                        // the grid read and diff to actually run, so
+                        // the cheap-poll fast path is invalidated
+                        // here too.
+                        //
+
+                        VtPollStateValid = FALSE;
                 }
 
                 //
@@ -1287,6 +1405,21 @@ DWORD WINAPI ConPtyOutputThread(
                         VtDirtyAllRows();
 
                         //
+                        // 0031: a new grid means the previous geometry's
+                        // poll state and reported-cursor position are
+                        // meaningless; invalidate both. The full
+                        // repaint which follows emits the end-of-cycle
+                        // CUP (any output guarantees it now), so the
+                        // terminal cursor is re-parked at the console
+                        // cursor rather than wherever the resize
+                        // repaint's last row left it.
+                        //
+
+                        VtPollStateValid = FALSE;
+                        VtLastSentCursorRow = 0;
+                        VtLastSentCursorCol = 0;
+
+                        //
                         // 0027: a new grid means the previous grid contents
                         // are meaningless as a diff base, so the whole
                         // screen is repainted this cycle; also reset the
@@ -1309,7 +1442,51 @@ DWORD WINAPI ConPtyOutputThread(
                         VtOutByte('t');
                 }
 
-                VtRenderCycle(&Info);
+                //
+                // 0031: the cheap poll. If the geometry, window
+                // rectangle and cursor position are all unchanged
+                // since the previous poll, and the periodic full
+                // scrape is not due yet, the grid read and the row
+                // diff are skipped this cycle: nothing interactive
+                // changed (every user-visible console write moves
+                // the cursor or the window), and the fast path costs
+                // one GetConsoleScreenBufferInfo call instead of a
+                // full-screen ReadConsoleOutputW plus a grid compare.
+                // This is the same shape as winpty's scraper, which
+                // on every 25 ms poll reads only the dirty line
+                // range rather than the whole buffer.
+                //
+
+                SkipRender = (VtPollStateValid &&
+                        Cycle - VtLastFullScrapeCycle < VT_FULL_SCRAPE_MAX_CYCLES &&
+                        Info.dwCursorPosition.X == VtLastPollCursorX &&
+                        Info.dwCursorPosition.Y == VtLastPollCursorY &&
+                        Info.srWindow.Left == VtLastPollWindowLeft &&
+                        Info.srWindow.Top == VtLastPollWindowTop &&
+                        Info.srWindow.Right == VtLastPollWindowRight &&
+                        Info.srWindow.Bottom == VtLastPollWindowBottom &&
+                        Info.dwSize.X == VtLastPollBufferWidth &&
+                        Info.dwSize.Y == VtLastPollBufferHeight);
+
+                if (!SkipRender) {
+                        VtRenderCycle(&Info);
+
+                        //
+                        // 0031: record the poll state and the cycle
+                        // which last performed a full grid read.
+                        //
+
+                        VtLastPollCursorX = Info.dwCursorPosition.X;
+                        VtLastPollCursorY = Info.dwCursorPosition.Y;
+                        VtLastPollWindowLeft = Info.srWindow.Left;
+                        VtLastPollWindowTop = Info.srWindow.Top;
+                        VtLastPollWindowRight = Info.srWindow.Right;
+                        VtLastPollWindowBottom = Info.srWindow.Bottom;
+                        VtLastPollBufferWidth = Info.dwSize.X;
+                        VtLastPollBufferHeight = Info.dwSize.Y;
+                        VtLastFullScrapeCycle = Cycle;
+                        VtPollStateValid = TRUE;
+                }
 
                 //
                 // Cursor visibility.

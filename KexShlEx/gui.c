@@ -23,6 +23,18 @@
 //     vxiiduu              24-Jun-2026  Don't overwrite settings which aren't
 //                                       exposed through the GUI.
 //     vxiiduu              24-Jun-2026  Add "Open in Registry Editor" button.
+//     badrelmers              25-Dec-2026  0031: the "Disable
+//                                       DirectManipulation support"
+//                                       checkbox is now actually loaded
+//                                       from and saved to the
+//                                       configuration (the checkbox was
+//                                       added in 0016 but the load and
+//                                       the save were never written, so
+//                                       checking it and reopening the
+//                                       sheet always showed it
+//                                       unchecked; the value also never
+//                                       reached the registry through the
+//                                       elevated KexCfg handoff).
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -147,6 +159,16 @@ INT_PTR CALLBACK DialogProc(
 				Window,
 				IDDISABLECONPTY,
 				!!ProgramConfiguration.IfeoParameters.DisableConPTY);
+
+			// 0031: the Direct Manipulation checkbox was never loaded from
+			// the configuration (the control and its tooltip were added in
+			// 0016, but this load was never written), so the box always came
+			// up unchecked no matter what the registry said.
+
+			CheckDlgButton(
+				Window,
+				IDDISABLEDIRECTMANIP,
+				!!ProgramConfiguration.IfeoParameters.DisableDirectManipulation);
 		}
 
 		//
@@ -272,6 +294,14 @@ INT_PTR CALLBACK DialogProc(
 
 		ProgramConfiguration.IfeoParameters.DisableConPTY =
 			IsDlgButtonChecked(Window, IDDISABLECONPTY);
+
+		// 0031: the Direct Manipulation checkbox now participates in the
+		// save too. Without it the checked state was silently dropped on
+		// every OK/Apply - the other half of why the box always came up
+		// unchecked.
+
+		ProgramConfiguration.IfeoParameters.DisableDirectManipulation =
+			IsDlgButtonChecked(Window, IDDISABLEDIRECTMANIP);
 
 		//
 		// All the configuration is inside the ProgramConfiguration structure.

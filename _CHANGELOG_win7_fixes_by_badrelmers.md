@@ -1928,3 +1928,131 @@ Files changed: `KexDll\ashinit.c`, `00-Common Headers\vautogen.h`,
 and the readme, delivered with this patch).
 
 by badrelmers
+
+<!-- 0031 starts here -->
+
+## Patch 0031 - ferrite's WGL regression, the unpersisted dmanip checkbox, the terminal cursor and the idle CPU round (25-Dec-2026)
+
+Problems reported this round, with the fixes:
+
+1. **Ferrite stopped running** (worked on upstream VxKex 1.2.3.2383,
+   dead under the fork since the WGL rounds; the attached ferrite
+   .vxl ends at `wglCreateContextAttribsARB could not be resolved
+   from the OpenGL driver, so the versioned context request for
+   OpenGL 3.3 cannot be served` - twice - and then the app exits).
+   Root cause: patch 0014's logging trampoline
+   (`Ext_wglCreateContextAttribsARB`) resolves the driver entry point
+   with the real `wglGetProcAddress`, which on Windows 7 only
+   answers ICD extensions once a context is current on the calling
+   thread. Ferrite creates its FIRST context through
+   `wglCreateContextAttribsARB` - no context current, lookup returns
+   NULL, trampoline returns NULL, app exits. Upstream VxKex never
+   served the trampoline at all, so ferrite got NULL from
+   `wglGetProcAddress` itself and fell back to plain
+   `wglCreateContext` - and ran. The trampoline made the "no
+   extension" answer worse than not serving one.
+   The fix (`01-Extended DLLs/KxDx/opengl.c`): (a) when the direct
+   lookup fails, create a temporary context on the caller's DC, make
+   it current (the driver becomes reachable), re-resolve, unwind -
+   the resolved address stays valid afterwards; (b) if even the
+   bootstrap cannot resolve the entry point, serve the request as a
+   plain `wglCreateContext` compatibility-profile context (sharing
+   with the caller's context when one is given) instead of NULL, and
+   log what was served. A driver which has the extension now gets
+   used through it; a driver which does not gets the same contract
+   upstream had. Verified in a gcc harness which scripts both
+   lookup failures and asserts the bootstrap and fallback paths.
+
+2. **The "Disable Direct Manipulation support" checkbox never
+   persisted** ("when I check the gui option... when i reopen the gui
+   i found it unchecked again"). Three holes, all fixed: the
+   Explorer property sheet never *loaded* the value into the checkbox
+   and never *saved* it on OK/Apply (`KexShlEx/gui.c` - the control
+   and tooltip were delivered in 0016, the load/save were never
+   written); the elevated handoff dropped the value on the floor
+   (`KxCfgHlp/elevate.c` assembled the KexCfg command line without a
+   `/DISABLEDIRECTMANIPULATION` parameter); and `KexCfg` never
+   parsed one (`KexCfg/cmdline.c` - the parameter was documented in
+   the 0016 delivery text but never implemented). The VxKexLdr
+   "More options" panel's checkbox had no handler at all either
+   (clicks toggled the control but never wrote the parameter); it is
+   wired now too. The value now survives the whole chain: checkbox
+   -> configuration -> elevated command line -> registry.
+
+3. **The terminal cursor always sat on the last row** ("even if
+   there is only 4 lines in screen the cursor is at the bottom in
+   line 20 or 30"). The 0028 end-of-cycle CUP was emitted only when
+   the console cursor *moved* since the position last reported to
+   the terminal. A cycle which repainted rows (whose CUPs park the
+   terminal cursor wherever the last repainted row left it -
+   usually the bottom row) but whose console cursor happened to be
+   at the cached position - typically after a resize or a scroll -
+   ended without the final CUP, and the terminal cursor stayed
+   parked on the bottom row while the console cursor was four lines
+   up. The CUP is now emitted whenever the cycle produced ANY output
+   (idle cycles stay byte-silent, so the 0028 selection property is
+   preserved), the target is clamped into the grid, and the cache is
+   invalidated on every grid reallocation so a resize always
+   re-parks the terminal cursor at the console cursor.
+
+4. **rscode's terminal ate a constant ~4% CPU while idle.** Two
+   changes (`KexConPTY/vtoutput.c`): the poll interval is 25 ms -
+   winpty's value (`Agent.cc: setPollInterval(25)`), was 10 ms, so
+   the wakeups halve (40/s) and nothing user-visible is lost (both
+   intervals are under a frame); and a cheap-poll fast path - a
+   cycle whose console cursor, window rectangle and buffer geometry
+   are unchanged since the previous poll skips the full-screen
+   `ReadConsoleOutputW` and grid diff entirely (one
+   `GetConsoleScreenBufferInfo` instead of a 120x30 read + compare,
+   40 times per second). Every user-visible console write moves the
+   cursor or the window, so the fast path misses nothing
+   interactive; output which only rewrites cells in place without
+   moving the cursor (spinner redraw, `WriteConsoleOutput*`
+   animation) is still picked up by the full scrape which runs at
+   least every 8 cycles (~200 ms). This is the same shape as
+   winpty's scraper, which reads only the dirty line range on each
+   25 ms poll rather than the whole buffer.
+
+5. **The rscode-vs-Zed terminal question** ("rscode's terminal works
+   perfectly, Zed's still has problems - they are not using the same
+   terminal hack?"): they both use the same KexConPTY agent and the
+   same API; the difference is each app's terminal front end - how
+   it feeds the emulator, when it resizes the pane, and how it
+   renders and selects on its own grid. A scraper stream (repaints
+   of changed rows + CUP cursor parking + linefeed scrollback) is
+   one legal VT dialect; rscode's front end happens to be entirely
+   happy with it, while Zed's pane surfaces the differences -
+   which is why the cursor fix above targets exactly the CUP
+   contract. If selection is still limited after this round, the
+   `KEXCONPTY_DIAG` log (per-cycle geometry, cursor, grid, emitted
+   bytes) is the tool that will pin it.
+
+6. **Documentation**: `__badrelmers/README-DCOMP.md` (new) - what
+   DirectComposition is, why it is not Direct Manipulation, what the
+   fork does (KxDx's `DCompositionCreateDevice*` decline with
+   `E_NOINTERFACE` + the 0028 auto `GPUI_DISABLE_DIRECT_COMPOSITION`
+   for gpui apps), why a "disable DirectComposition" checkbox would
+   be a dead switch (the fork performs no dcomp emulation - there is
+   nothing behind it to turn off, and the ASH which sets the variable
+   is already governed by the existing "Disable all
+   application-specific workarounds" checkbox), and an honest
+   assessment of porting DComp to Windows 7 (not as a translation -
+   the other half of the API lives in the Windows 8 DWM's visual
+   tree channel; only as a full retained-mode renderer, which is
+   what the gpui fallback path already provides). The readme's
+   "What this is" list now names the big technologies the series
+   added: ConPTY (with its full shape), the WGL/OpenGL
+   interposition, the Windows 10 DirectWrite selection for gpui
+   apps, the DirectComposition handling, and Direct Manipulation.
+
+Version bumped to **1.2.3.2396** (vautogen.ini and vautogen.h).
+
+Files changed: `01-Extended DLLs/KxDx/opengl.c`,
+`KexShlEx/gui.c`, `KexCfg/cmdline.c`, `KxCfgHlp/elevate.c`,
+`VxKexLdr/gui.c`, `KexConPTY/vtoutput.c`,
+`00-Common Headers/vautogen.h`,
+`01-Development Utilities/vautogen/vautogen.ini`,
+`__badrelmers/README-DCOMP.md` (new) (plus this changelog and the
+readme, delivered with this patch).
+
+by badrelmers
