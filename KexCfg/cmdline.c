@@ -350,7 +350,8 @@ VOID KexCfgHandleCommandLine(
 
         //
         // Handle the /ENABLE, /DISABLEFORCHILD, /DISABLEAPPSPECIFIC,
-        // /DISABLECONENHANCE, and /DISABLECONPTY boolean parameters.
+        // /DISABLECONENHANCE, /DISABLECONPTY, and /DISABLEDIRECTMANIP
+        // boolean parameters.
         //
 
         Parameter = StringFindI(CommandLine, L"/ENABLE:");
@@ -388,6 +389,21 @@ VOID KexCfgHandleCommandLine(
                 Parameter += StringLiteralLength(L"/DISABLECONPTY:");
 
                 Configuration.IfeoParameters.DisableConPTY =
+                        KexCfgParseBooleanParameter(Parameter);
+        }
+
+        //
+        // 0031: /DISABLEDIRECTMANIP, the command-line form of the GUI
+        // checkbox which was never wired anywhere. Without this, the
+        // elevated-configuration path (KxCfgHlp writes the argument
+        // string below) could not carry the option.
+        //
+
+        Parameter = StringFindI(CommandLine, L"/DISABLEDIRECTMANIP:");
+        if (Parameter) {
+                Parameter += StringLiteralLength(L"/DISABLEDIRECTMANIP:");
+
+                Configuration.IfeoParameters.DisableDirectManipulation =
                         KexCfgParseBooleanParameter(Parameter);
         }
 

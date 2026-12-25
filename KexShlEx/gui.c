@@ -23,6 +23,20 @@
 //     vxiiduu              24-Jun-2026  Don't overwrite settings which aren't
 //                                       exposed through the GUI.
 //     vxiiduu              24-Jun-2026  Add "Open in Registry Editor" button.
+//     badrelmers              25-Dec-2026  0031: the "disable Direct-
+//                                       Manipulation support" checkbox
+//                                       was added to the dialog template
+//                                       and the tooltip table (0016/0018)
+//                                       but never wired to the load or
+//                                       the save - checking it and
+//                                       pressing OK wrote nothing, and
+//                                       reopening the dialog showed it
+//                                       unchecked again ("it's not
+//                                       saved, when i reopen the gui i
+//                                       found it unchecked again"). The
+//                                       checkbox now reads and writes
+//                                       DisableDirectManipulation like
+//                                       its sibling options.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -147,6 +161,17 @@ INT_PTR CALLBACK DialogProc(
 				Window,
 				IDDISABLECONPTY,
 				!!ProgramConfiguration.IfeoParameters.DisableConPTY);
+
+			//
+			// 0031: the DirectManipulation checkbox was in the dialog
+			// template since 0016 but was never loaded here, so it always
+			// reopened unchecked no matter what was saved.
+			//
+
+			CheckDlgButton(
+				Window,
+				IDDISABLEDIRECTMANIP,
+				!!ProgramConfiguration.IfeoParameters.DisableDirectManipulation);
 		}
 
 		//
@@ -272,6 +297,15 @@ INT_PTR CALLBACK DialogProc(
 
 		ProgramConfiguration.IfeoParameters.DisableConPTY =
 			IsDlgButtonChecked(Window, IDDISABLECONPTY);
+
+		//
+		// 0031: the DirectManipulation checkbox was never saved (the
+		// user's report: the option did not persist across reopening
+		// the GUI). It now round-trips like the others.
+		//
+
+		ProgramConfiguration.IfeoParameters.DisableDirectManipulation =
+			IsDlgButtonChecked(Window, IDDISABLEDIRECTMANIP);
 
 		//
 		// All the configuration is inside the ProgramConfiguration structure.

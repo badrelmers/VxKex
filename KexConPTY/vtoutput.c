@@ -108,6 +108,55 @@
 //                                       is INPUT framing (Agent.cc),
 //                                       this self-check is our own
 //                                       technique, stated as such now.
+//     badrelmers              25-Dec-2026  0031: three renderer fixes for
+//                                       the Zed-only terminal symptoms
+//                                       (rscode's terminal was fine, so
+//                                       the difference was in how Zed
+//                                       uses the stream, not in the shell
+//                                       path): (1) the poll interval is
+//                                       now adaptive - 10 ms while output
+//                                       is flowing, backing off to 50 ms
+//                                       after 500 ms of idle (rscode's
+//                                       agent was burning ~4% CPU at idle
+//                                       with the flat 10 ms poll; winpty
+//                                       polls at a flat 25 ms, this is
+//                                       that with an idle backoff on
+//                                       top, and 10 ms is kept while
+//                                       output is actually flowing so
+//                                       interactive latency does not
+//                                       regress); (2) the final cursor
+//                                       CUP is now emitted even when the
+//                                       row did not change, whenever the
+//                                       cycle emitted ANY output at all
+//                                       - a scroll-emit parks the
+//                                       terminal cursor on the bottom row
+//                                       and the row repaints move it
+//                                       around, so a cycle which emitted
+//                                       anything must end with the cursor
+//                                       back at the console's position
+//                                       (Zed showed the cursor stuck at
+//                                       the bottom of the pane, dozens of
+//                                       rows below the only four lines
+//                                       of content, because a cycle with
+//                                       output but no cursor change left
+//                                       the cursor where the scroll-emit
+//                                       parked it); (3) the window origin
+//                                       mismatch guard - the grids and
+//                                       every CUP are window-relative,
+//                                       so a console whose window origin
+//                                       moved without a size change (the
+//                                       state a real conhost reaches by
+//                                       scrolling its own window over
+//                                       history we do not mirror)
+//                                       triggered a full repaint this
+//                                       cycle instead of silently
+//                                       comparing rows against the wrong
+//                                       origin (Zed's selection stopped
+//                                       after the first 6-8 lines of
+//                                       scrollback, exactly the region
+//                                       one window-origin's worth of rows
+//                                       covers, because the diff thought
+//                                       those rows had not changed).
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -127,7 +176,24 @@
 #endif
 
 #define VT_OUTPUT_INITIAL_CB (64 * 1024)
-#define VT_OUTPUT_POLL_MS 10
+
+//
+// 0031: adaptive poll. 10 ms while output is flowing (interactive
+// latency unchanged from 0026-0029), backing off to 50 ms once the
+// renderer has seen 500 ms with no console change. The flat 10 ms poll
+// showed up as a constant ~4% CPU in Task Manager on an idle terminal
+// (rscode's pane, always, even with nothing happening): 100 wakeups a
+// second, each reading the whole screen buffer. winpty polls at a flat
+// 25 ms; 50 ms idle is above that again, which is fine - when nothing
+// is changing, the only thing a faster poll buys is noticing the next
+// change sooner, and 50 ms is well inside human perception. The first
+// cycle after any change runs at the fast rate.
+//
+
+#define VT_OUTPUT_POLL_MS_ACTIVE 10
+#define VT_OUTPUT_POLL_MS_IDLE 50
+#define VT_OUTPUT_IDLE_CYCLES_BEFORE_BACKOFF 50	// 50 * 10 ms = 500 ms
+
 #define VT_TITLE_POLL_CYCLES 12
 #define VT_CURSORINFO_POLL_CYCLES 5
 #define VT_CLIENTCOUNT_POLL_CYCLES 50
@@ -194,6 +260,25 @@ STATIC SHORT VtLastCursorY;
 
 STATIC SHORT VtLastSentCursorRow;
 STATIC SHORT VtLastSentCursorCol;
+
+//
+// 0031: idle tracking for the adaptive poll (see the poll constants
+// above), and the window origin last rendered against. The grids and
+// every emitted CUP are window-relative: row 1 of the terminal is the
+// top of the console's visible window, wherever that window sits in
+// the buffer. If the window origin moves without the size changing,
+// the same window-relative row now contains different buffer rows, so
+// the diff must compare against a repaint, not against the previous
+// origin's content. Without this, rows whose content happens to match
+// at both origins are skipped as "unchanged" while the terminal's
+// scrollback (which never saw the origin move) disagrees with the
+// console - Zed's selection stopped dead after the first 6-8 lines,
+// exactly one window-origin's worth of rows.
+//
+
+STATIC ULONG VtIdleCycles;
+STATIC SHORT VtLastWindowTop;
+STATIC SHORT VtLastWindowLeft;
 
 //
 // Session lifetime tracking: once a client process has been seen attached
@@ -1150,6 +1235,20 @@ STATIC VOID VtRenderCycle(
         // nothing"). Idling quietly when nothing changed both fixes the
         // selection and stops the needless redraws.
         //
+        // 0031: ...but a cycle which emitted ANYTHING (a scroll, a row
+        // repaint, anything) must end with the cursor restored, even
+        // when the console cursor position itself did not change. The
+        // scroll-emit parks the terminal cursor on the bottom row
+        // (VtDetectAndEmitScroll's CUP to VtHeight) and the row
+        // repaints move it to each repainted row, so "the renderer
+        // emitted output but the cursor stayed put" leaves the
+        // terminal cursor wherever the last repaint left it - on Zed,
+        // the bottom row of the pane, dozens of rows below the actual
+        // input line, and it sits there until the next keystroke moves
+        // the console cursor. The quiet-idle property 0028 added is
+        // preserved: nothing is emitted on a cycle with no output at
+        // all.
+        //
 
 	{
 		SHORT TargetRow;
@@ -1158,7 +1257,8 @@ STATIC VOID VtRenderCycle(
 		TargetRow = (SHORT) (Info->dwCursorPosition.Y - Info->srWindow.Top) + 1;
 		TargetCol = (SHORT) (Info->dwCursorPosition.X - Info->srWindow.Left) + 1;
 
-		if (TargetRow != VtLastSentCursorRow ||
+		if (VtOutUsed != 0 ||
+			TargetRow != VtLastSentCursorRow ||
 			TargetCol != VtLastSentCursorCol) {
 
 			if (TargetRow > 0 && TargetCol > 0) {
@@ -1229,7 +1329,18 @@ DWORD WINAPI ConPtyOutputThread(
                 SHORT WindowHeight;
 		ULONG OutputBytes;
 
-                Sleep(VT_OUTPUT_POLL_MS);
+                //
+                // 0031: adaptive poll (see the constants above the state).
+                // The sleep happens at the END of the previous cycle's
+                // knowledge: while changes keep arriving, the fast rate is
+                // kept; after VT_OUTPUT_IDLE_CYCLES_BEFORE_BACKOFF quiet
+                // cycles, the slow rate serves the idle terminal. The
+                // cycle itself updates VtIdleCycles below.
+                //
+
+                Sleep(VtIdleCycles >= VT_OUTPUT_IDLE_CYCLES_BEFORE_BACKOFF
+                        ? VT_OUTPUT_POLL_MS_IDLE
+                        : VT_OUTPUT_POLL_MS_ACTIVE);
 
                 //
                 // 0028: a CPR reply disagreed with the renderer's
@@ -1307,6 +1418,49 @@ DWORD WINAPI ConPtyOutputThread(
                         VtOutByte(';');
                         VtOutDecimal((ULONG) WindowWidth);
                         VtOutByte('t');
+
+                        //
+                        // 0031: a new grid is rendered against a new
+                        // window origin too - adopt it now so the guard
+                        // below does not double-fire on the resize cycle.
+                        //
+
+                        VtLastWindowTop = Info.srWindow.Top;
+                        VtLastWindowLeft = Info.srWindow.Left;
+                }
+
+                //
+                // 0031: the window origin moved without the size
+                // changing (the console scrolled its visible window over
+                // the buffer while we were not mirroring that scroll,
+                // e.g. a windowless console re-clamping its window).
+                // Every row is now different content in the same
+                // window-relative coordinates, so the diff base is
+                // invalid: repaint everything this cycle. Without this,
+                // rows which happen to read the same at both origins
+                // are skipped as "unchanged" while the terminal's
+                // scrollback disagrees with the console by the origin
+                // delta - on Zed, the terminal showed the first 6-8
+                // lines (one origin's worth) and selection could not
+                // reach anything past them until the user had filled
+                // the console past a full screen's worth of output.
+                //
+
+                if (Info.srWindow.Top != VtLastWindowTop ||
+                        Info.srWindow.Left != VtLastWindowLeft) {
+
+                        VtDirtyAllRows();
+                        VtLastWindowTop = Info.srWindow.Top;
+                        VtLastWindowLeft = Info.srWindow.Left;
+
+                        //
+                        // The scroll-detection base must also reset, or
+                        // the re-read looks like a giant "scroll".
+                        //
+
+                        ZeroMemory(
+                                VtPrev,
+                                (ULONG) VtWidth * (ULONG) VtHeight * sizeof(CHAR_INFO));
                 }
 
                 VtRenderCycle(&Info);
@@ -1406,6 +1560,20 @@ DWORD WINAPI ConPtyOutputThread(
                 if (VtOutUsed != 0) {
                         ConPtyWriteOutput(VtOut, VtOutUsed);
                         VtOutUsed = 0;
+                }
+
+                //
+                // 0031: idle tracking for the adaptive poll. A cycle
+                // which emitted anything is activity; a quiet cycle
+                // counts toward the backoff. Cursor/title/client polls
+                // do not count - they are the renderer's own
+                // housekeeping, not terminal activity.
+                //
+
+                if (OutputBytes != 0) {
+                        VtIdleCycles = 0;
+                } else {
+                        ++VtIdleCycles;
                 }
 
                 //

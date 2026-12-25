@@ -19,6 +19,27 @@
 // Revision History:
 //
 //     vxiiduu               11-Jul-2026  Initial creation.
+//     badrelmers              25-Dec-2026  0031: Ext_wglGetProcAddress no
+//                                       longer answers "wglCreateContext-
+//                                       AttribsARB" unconditionally. The
+//                                       0014 trampoline was handed out
+//                                       even when the driver (or the
+//                                       current context state) could not
+//                                       serve the underlying call, so
+//                                       applications which probe for the
+//                                       extension and treat a NULL
+//                                       context as fatal (ferrite's wgpu
+//                                       GL backend) died at startup
+//                                       where stock VxKex 2383 had them
+//                                       fall back to plain wglCreate-
+//                                       Context: the probe saw a non-NULL
+//                                       pointer, called it, got NULL
+//                                       back for OpenGL 3.3 AND 2.0
+//                                       (ferrite's .vxl log, entries
+//                                       124-125), and quit. The
+//                                       trampoline is now handed out only
+//                                       when wglGetProcAddress itself
+//                                       reports the extension present.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -602,14 +623,37 @@ KXDXAPI PROC WINAPI Ext_wglGetProcAddress(
 		return (PROC) Ext_glGetStringi;
 	}
 
-	if (StringEqualA(ProcedureName, "wglCreateContextAttribsARB")) {
-		//
-		// Serve the logging trampoline (see Ext_wglCreateContextAttribsARB)
-		// so that context creation attempts and their results are visible
-		// in the VxKex log.
-		//
+	//
+	// 0031: the wglCreateContextAttribsARB trampoline is served ONLY
+	// when the ICD actually has the extension. The 0014 code handed it
+	// out unconditionally, which changed the answer applications see
+	// when probing for the extension: a NULL-returning wglGetProc-
+	// Address used to mean "extension absent, use plain wglCreate-
+	// Context" (the path ferrite and every app on stock VxKex 2383
+	// took), but a trampoline which always answers means the probe
+	// succeeds and the application then calls it - and when the driver
+	// cannot serve versioned contexts, Ext_wglCreateContextAttribsARB
+	// returns NULL for every version (ferrite's log: 3.3 refused, 2.0
+	// refused), which the application treats as a fatal failure to
+	// create the context it just confirmed existed. wgpu is exactly
+	// such a prober. Note the trampoline still adds value when the
+	// extension IS present (versionless core-profile requests get a
+	// version injected, and every context creation is logged), so this
+	// is a conditional handout, not a removal.
+	//
 
-		return (PROC) Ext_wglCreateContextAttribsARB;
+	if (StringEqualA(ProcedureName, "wglCreateContextAttribsARB")) {
+		if (wglGetProcAddress("wglCreateContextAttribsARB") != NULL) {
+			return (PROC) Ext_wglCreateContextAttribsARB;
+		}
+
+		//
+		// The ICD does not have it (yet - the ICD answers only once a
+		// context is current on some drivers). Fall through to the
+		// normal resolution path, which returns NULL exactly the way
+		// opengl32.dll would on stock Windows 7, preserving the
+		// application's own fallback to wglCreateContext.
+		//
 	}
 
 	ProcedureAddress = wglGetProcAddress(ProcedureName);

@@ -1928,3 +1928,94 @@ Files changed: `KexDll\ashinit.c`, `00-Common Headers\vautogen.h`,
 and the readme, delivered with this patch).
 
 by badrelmers
+
+<!-- 0031 starts here -->
+
+## Patch 0031 - the ferrite regression, the Zed-only terminal symptoms, the unsaved GUI checkbox, the idle CPU (25-Dec-2026)
+
+Four independent fixes, all reported in one round.
+
+1. **Ferrite no longer runs (worked on stock 2383, broken since patch
+   0014, still broken at 0027 - the user tested 0027 explicitly).**
+   The ferrite .vxl log shows the exact death: entries 124/125,
+   `wglCreateContextAttribsARB could not be resolved from the OpenGL
+   driver, so the versioned context request for OpenGL 3.3 cannot be
+   served` and the same for 2.0. Root cause: `Ext_wglGetProcAddress`
+   (0014) hands out our `Ext_wglCreateContextAttribsARB` trampoline
+   unconditionally, so an application probing for the extension sees a
+   non-NULL pointer, calls it, and our trampoline returns NULL when
+   the ICD cannot serve versioned contexts (no context current / ICD
+   lacks the extension). Ferrite's wgpu backend treats that as fatal.
+   On stock 2383, `wglGetProcAddress` returned NULL, the probe failed,
+   and the app fell back to plain `wglCreateContext` and worked. The
+   trampoline is now handed out only when the ICD itself reports the
+   extension present; otherwise the resolution falls through to the
+   normal path and NULL - exactly the stock answer, restoring the
+   application's own fallback. This is the regression class of 0028/
+   0030 again: changing an answer applications depend on, in code
+   that runs for every process.
+
+2. **Zed terminal only: cursor stuck at the bottom of the pane, and
+   selection limited to the first 6-8 lines.** rscode's terminal was
+   fine - both use the same KexConPTY, so the difference was in how
+   Zed's terminal consumes the stream, and both symptoms are states a
+   correct stream never leaves behind:
+   - *Cursor*: a render cycle which emitted output (a scroll parks
+     the cursor on the bottom row; row repaints move it to each row
+     painted) but whose console cursor position did not change ended
+     without re-issuing the final CUP, leaving the terminal cursor
+     wherever the last repaint left it - the bottom row, dozens of
+     lines below the four lines of content. The final CUP is now
+     emitted on any cycle which emitted any output at all; idle
+     cycles still emit nothing (the 0028 quiet-idle property is kept).
+   - *Selection*: the grids and every CUP are window-relative, but a
+     window-origin move without a size change compared new rows
+     against the previous origin's diff base - rows which happened to
+     read the same at both origins were skipped as "unchanged", and
+     the terminal's scrollback disagreed with the console by exactly
+     the origin delta (Zed: selection died after 6-8 lines, one
+     window-origin's worth, until the user filled the console past a
+     full screen). An origin move now repaints the whole grid and
+     resets the scroll-detection base for that cycle.
+
+3. **"Disable Direct Manipulation support" checkbox never saved.**
+   The checkbox was added to the dialog template and the tooltip table
+   in 0016/0018, but was never wired to the load, the save, the
+   loader's command handler, the KexCfg command line, or the
+   KxCfgHlp elevation string - checking it wrote nothing, and the
+   dialog reopened unchecked. All five sites now round-trip
+   `DisableDirectManipulation` (KexShlEx gui.c load+save, VxKexLdr
+   gui.c command, `KexCfg /DISABLEDIRECTMANIP:`, the elevate.c
+   argument string). This is a latent-becomes-live bug: with the load
+   site missing, a user who once set the value in the registry would
+   also never see it reflected.
+
+4. **Idle CPU: rscode's terminal consumed ~4% CPU permanently, even
+   idle.** The output thread polled at a flat 10 ms - 100 wakeups per
+   second, each reading the whole screen buffer. The poll is now
+   adaptive: 10 ms while output is flowing (interactive latency is
+   unchanged - the fast rate is kept whenever the last cycle emitted
+   anything), backing off to 50 ms after 500 ms of quiet. winpty
+   polls at a flat 25 ms; we keep 10 ms while active (better than
+   winpty) and drop to 50 ms idle (the idle rate only delays noticing
+   the *next* change, which 50 ms still does well inside human
+   perception). The input thread was verified event-driven
+   (blocking ReadFile) - the idle burn was solely the output poll.
+
+Also delivered: `__badrelmers/README-DCOMP.md` (what DirectComposition
+is, how gpui uses it, what VxKex does about it - the honest "bypass,
+not implementation" story - and why Direct Manipulation is a
+completely different, unrelated API), and the "What this is" list in
+the readme now includes the DirectComposition bypass, the generic
+gpui detection, and the OpenGL/WGL extension layer alongside the
+existing technology entries.
+
+Version bumped to **1.2.3.2396**.
+
+Files changed: `KexConPTY/vtoutput.c`,
+`01-Extended DLLs/KxDx/opengl.c`, `KexShlEx/gui.c`, `VxKexLdr/gui.c`,
+`KexCfg/cmdline.c`, `KxCfgHlp/elevate.c`, `00-Common Headers/vautogen.h`,
+`01-Development Utilities/vautogen/vautogen.ini`, `__badrelmers/README-DCOMP.md`
+(new), `_README_win7_fixes_by_badrelmers.md` (plus this changelog).
+
+by badrelmers

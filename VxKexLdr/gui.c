@@ -55,6 +55,15 @@ STATIC INT_PTR CALLBACK MoreOptionsDlgProc(
 			KexData->IfeoParameters.DisableAppSpecific = !!Button_GetCheck(ControlWindow);
 		} else if (ControlId == IDC_DISABLECONPTY) {
 			KexData->IfeoParameters.DisableConPTY = !!Button_GetCheck(ControlWindow);
+		} else if (ControlId == IDC_DISABLEDIRECTMANIP) {
+			//
+			// 0031: the checkbox was in the dialog template since 0016
+			// but had no command handler, so clicking it did nothing
+			// (the "not saved" report). It now updates the parameter
+			// live like its siblings.
+			//
+
+			KexData->IfeoParameters.DisableDirectManipulation = !!Button_GetCheck(ControlWindow);
 		} else if (ControlId == IDC_DISABLECONENHANCE) {
 			KexData->IfeoParameters.DisableConsoleEnhancements = !!Button_GetCheck(ControlWindow);
 		} else {

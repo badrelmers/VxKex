@@ -26,10 +26,30 @@ which makes modern applications start and work on Windows 7:
   which Zed creates for every window, served inside KxCom on every
   CoCreateInstance path so startup succeeds and no foreign stub DLL or
   registry entry is needed (patches 0016 and 0018).
+- **DirectComposition bypass** - gpui's present path (Zed, rscode, every
+  gpui app) is switched to the supported `CreateSwapChainForHwnd` route
+  automatically, via the `GPUI_DISABLE_DIRECT_COMPOSITION` environment
+  variable the gpui app-specific hack sets, because the DirectComposition
+  API does not exist on Windows 7 and cannot be served (see
+  `__badrelmers/README-DCOMP.md`; patches 0012-0014 built the fallback
+  present path, 0027/0028/0030 made the bypass automatic and generic).
+- **Generic gpui detection** - the app-specific hack above no longer
+  matches executable names; any binary whose import table carries the
+  gpui Windows-platform signature (dwrite + dcomp + d3d11 + dxgi +
+  imm32) is detected and covered, whatever the app is called
+  (patches 0028 and 0030).
+- **OpenGL/WGL extension layer** - core WGL functions resolved through
+  `wglGetProcAddress` on Windows 7 (which only answers for the ICD) are
+  served from the real opengl32.dll so loader-driven OpenGL backends
+  (wgpu, NoteCraft, ferrite) can initialize; versioned context
+  requests are translated to the driver's best core profile
+  (patches 0012-0014, with the 0031 handout guard).
 
 Additional per-topic documentation: `README-CONPTY.md` (ConPTY and the
 D3D11 interop, at the repository root) and
-`README-COREMESSAGING.md` (patch 3, delivered alongside patch 3).
+`README-COREMESSAGING.md` (patch 3, delivered alongside patch 3), plus
+`__badrelmers/README-DMANIP.md` (Direct Manipulation) and
+`__badrelmers/README-DCOMP.md` (DirectComposition and the gpui bypass).
 
 ## How to apply
 
@@ -798,3 +818,22 @@ Then:
   "Successfully initialized DLL rewrite subsystem" ->
   "App-Specific Hack applied for <exe> (gpui process, Windows 10
   DWrite)" for Zed/rscode, and normal startup for everything else.
+
+## Patch 0031 notes
+
+- **Ferrite (and any wgpu/GL-probing app) broken since 0014**: fixed.
+  `wglCreateContextAttribsARB` is only served when the ICD actually has
+  it; a probe now sees exactly what stock Win7 would have answered, and
+  the app's own `wglCreateContext` fallback works again.
+- **Zed terminal only** (rscode was fine): the render cycle now always
+  ends with the cursor CUP when it emitted any output, and a
+  window-origin move triggers a full repaint instead of a mis-based
+  diff. Cursor-stuck-at-bottom and selection-limited-to-first-lines
+  were both symptoms of those two gaps.
+- **The "Disable Direct Manipulation support" checkbox now actually
+  saves.** It was never wired anywhere (template + tooltip only, since
+  0016).
+- **Idle CPU of the terminal agent** drops from a flat 10 ms poll to
+  10 ms active / 50 ms idle (500 ms of quiet before backing off).
+- New doc: `__badrelmers/README-DCOMP.md` - DirectComposition, the
+  gpui bypass, and why it is not Direct Manipulation.
