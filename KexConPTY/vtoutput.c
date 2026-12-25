@@ -108,55 +108,42 @@
 //                                       is INPUT framing (Agent.cc),
 //                                       this self-check is our own
 //                                       technique, stated as such now.
-//     badrelmers              25-Dec-2026  0031: three renderer fixes for
-//                                       the Zed-only terminal symptoms
-//                                       (rscode's terminal was fine, so
-//                                       the difference was in how Zed
-//                                       uses the stream, not in the shell
-//                                       path): (1) the poll interval is
-//                                       now adaptive - 10 ms while output
-//                                       is flowing, backing off to 50 ms
-//                                       after 500 ms of idle (rscode's
-//                                       agent was burning ~4% CPU at idle
-//                                       with the flat 10 ms poll; winpty
-//                                       polls at a flat 25 ms, this is
-//                                       that with an idle backoff on
-//                                       top, and 10 ms is kept while
-//                                       output is actually flowing so
-//                                       interactive latency does not
-//                                       regress); (2) the final cursor
-//                                       CUP is now emitted even when the
-//                                       row did not change, whenever the
-//                                       cycle emitted ANY output at all
-//                                       - a scroll-emit parks the
-//                                       terminal cursor on the bottom row
-//                                       and the row repaints move it
-//                                       around, so a cycle which emitted
-//                                       anything must end with the cursor
-//                                       back at the console's position
-//                                       (Zed showed the cursor stuck at
-//                                       the bottom of the pane, dozens of
-//                                       rows below the only four lines
-//                                       of content, because a cycle with
-//                                       output but no cursor change left
-//                                       the cursor where the scroll-emit
-//                                       parked it); (3) the window origin
-//                                       mismatch guard - the grids and
-//                                       every CUP are window-relative,
-//                                       so a console whose window origin
-//                                       moved without a size change (the
-//                                       state a real conhost reaches by
-//                                       scrolling its own window over
-//                                       history we do not mirror)
-//                                       triggered a full repaint this
-//                                       cycle instead of silently
-//                                       comparing rows against the wrong
-//                                       origin (Zed's selection stopped
-//                                       after the first 6-8 lines of
-//                                       scrollback, exactly the region
-//                                       one window-origin's worth of rows
-//                                       covers, because the diff thought
-//                                       those rows had not changed).
+//     badrelmers              25-Dec-2026  0031: the poll interval is 25 ms
+//                                       (winpty's value, Agent.cc
+//                                       setPollInterval(25)) and the grid
+//                                       read and diff are skipped when
+//                                       the console's cursor, window and
+//                                       buffer geometry are unchanged
+//                                       since the previous poll (a full
+//                                       scrape still runs every 200 ms
+//                                       at worst); and the end-of-cycle
+//                                       CUP is now emitted whenever the
+//                                       cycle produced any output at
+//                                       all, not only when the console
+//                                       cursor moved - row repaints
+//                                       park the terminal cursor on the
+//                                       last repainted row (usually the
+//                                       bottom row), and an output cycle
+//                                       which does not re-send the CUP
+//                                       leaves it parked there, which
+//                                       was the "terminal cursor always
+//                                       on the last line" report.
+//     badrelmers              25-Dec-2026  0032: the window-origin guard
+//                                       from the first 0031 round is
+//                                       kept on top of the cheap poll:
+//                                       a console whose window origin
+//                                       moved without a size change gets
+//                                       its diff base invalidated and a
+//                                       full repaint this cycle (the
+//                                       grids and every CUP are
+//                                       window-relative), otherwise
+//                                       rows which read the same at both
+//                                       origins are skipped as
+//                                       "unchanged" while the terminal
+//                                       scrollback disagrees with the
+//                                       console - Zed's selection could
+//                                       not reach past the first 6-8
+//                                       lines, one window-origin's worth.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -178,21 +165,35 @@
 #define VT_OUTPUT_INITIAL_CB (64 * 1024)
 
 //
-// 0031: adaptive poll. 10 ms while output is flowing (interactive
-// latency unchanged from 0026-0029), backing off to 50 ms once the
-// renderer has seen 500 ms with no console change. The flat 10 ms poll
-// showed up as a constant ~4% CPU in Task Manager on an idle terminal
-// (rscode's pane, always, even with nothing happening): 100 wakeups a
-// second, each reading the whole screen buffer. winpty polls at a flat
-// 25 ms; 50 ms idle is above that again, which is fine - when nothing
-// is changing, the only thing a faster poll buys is noticing the next
-// change sooner, and 50 ms is well inside human perception. The first
-// cycle after any change runs at the fast rate.
+// 0031: 25 ms, the interval winpty has polled at since its first
+// release (Agent.cc: setPollInterval(25)). The old 10 ms woke the
+// agent 100 times per second and read and compared the entire
+// visible grid on every wakeup, which measured as a constant few
+// percent of CPU on an otherwise idle machine (rscode's terminal,
+// reported as "4% CPU while nothing is happening"). 25 ms still
+// updates the screen 40 times per second, which is faster than any
+// interactive console produces user-visible output; the worst a user
+// can notice is that a single keystroke's echo lands within 25 ms
+// instead of within 10 ms - both are under a frame.
 //
 
-#define VT_OUTPUT_POLL_MS_ACTIVE 10
-#define VT_OUTPUT_POLL_MS_IDLE 50
-#define VT_OUTPUT_IDLE_CYCLES_BEFORE_BACKOFF 50	// 50 * 10 ms = 500 ms
+#define VT_OUTPUT_POLL_MS 25
+
+//
+// 0031: the cheap poll. Every cycle first compares the console
+// cursor position, the window rectangle and the buffer geometry
+// against the previous poll; if nothing moved, the
+// ReadConsoleOutputW grid read and the row diff are skipped for
+// this cycle. Console output which reaches the user moves the
+// cursor (cooked and raw writes advance it; scroll moves the
+// window), so the fast path misses nothing interactive; output
+// which only rewrites cells in place without moving the cursor
+// (progress spinners, WriteConsoleOutput* animation) is picked up
+// by the periodic full scrape, which runs at least every
+// VT_FULL_SCRAPE_MAX_CYCLES.
+//
+
+#define VT_FULL_SCRAPE_MAX_CYCLES 8
 
 #define VT_TITLE_POLL_CYCLES 12
 #define VT_CURSORINFO_POLL_CYCLES 5
@@ -262,21 +263,29 @@ STATIC SHORT VtLastSentCursorRow;
 STATIC SHORT VtLastSentCursorCol;
 
 //
-// 0031: idle tracking for the adaptive poll (see the poll constants
-// above), and the window origin last rendered against. The grids and
-// every emitted CUP are window-relative: row 1 of the terminal is the
-// top of the console's visible window, wherever that window sits in
-// the buffer. If the window origin moves without the size changing,
-// the same window-relative row now contains different buffer rows, so
-// the diff must compare against a repaint, not against the previous
-// origin's content. Without this, rows whose content happens to match
-// at both origins are skipped as "unchanged" while the terminal's
-// scrollback (which never saw the origin move) disagrees with the
-// console - Zed's selection stopped dead after the first 6-8 lines,
-// exactly one window-origin's worth of rows.
+// 0031: the state of the previous cheap poll (cursor, window
+// rectangle, buffer geometry) and the cycle of the last full grid
+// read. See ConPtyOutputThread for the fast path which uses them.
 //
 
-STATIC ULONG VtIdleCycles;
+STATIC SHORT VtLastPollCursorX;
+STATIC SHORT VtLastPollCursorY;
+STATIC SHORT VtLastPollWindowLeft;
+STATIC SHORT VtLastPollWindowTop;
+STATIC SHORT VtLastPollWindowRight;
+STATIC SHORT VtLastPollWindowBottom;
+STATIC SHORT VtLastPollBufferWidth;
+STATIC SHORT VtLastPollBufferHeight;
+STATIC ULONG VtLastFullScrapeCycle;
+STATIC BOOLEAN VtPollStateValid;
+
+//
+// 0032: the window origin last rendered against (see the origin-guard
+// in ConPtyOutputThread). The grids and every emitted CUP are
+// window-relative, so an origin move without a size change means the
+// diff base is stale.
+//
+
 STATIC SHORT VtLastWindowTop;
 STATIC SHORT VtLastWindowLeft;
 
@@ -1235,20 +1244,6 @@ STATIC VOID VtRenderCycle(
         // nothing"). Idling quietly when nothing changed both fixes the
         // selection and stops the needless redraws.
         //
-        // 0031: ...but a cycle which emitted ANYTHING (a scroll, a row
-        // repaint, anything) must end with the cursor restored, even
-        // when the console cursor position itself did not change. The
-        // scroll-emit parks the terminal cursor on the bottom row
-        // (VtDetectAndEmitScroll's CUP to VtHeight) and the row
-        // repaints move it to each repainted row, so "the renderer
-        // emitted output but the cursor stayed put" leaves the
-        // terminal cursor wherever the last repaint left it - on Zed,
-        // the bottom row of the pane, dozens of rows below the actual
-        // input line, and it sits there until the next keystroke moves
-        // the console cursor. The quiet-idle property 0028 added is
-        // preserved: nothing is emitted on a cycle with no output at
-        // all.
-        //
 
 	{
 		SHORT TargetRow;
@@ -1257,16 +1252,55 @@ STATIC VOID VtRenderCycle(
 		TargetRow = (SHORT) (Info->dwCursorPosition.Y - Info->srWindow.Top) + 1;
 		TargetCol = (SHORT) (Info->dwCursorPosition.X - Info->srWindow.Left) + 1;
 
-		if (VtOutUsed != 0 ||
-			TargetRow != VtLastSentCursorRow ||
+		//
+		// 0031: the target is clamped into the grid now; a CUP beyond
+		// the screen edge is undefined in terminals (some park the
+		// cursor at the bottom edge, some ignore the sequence).
+		//
+
+		if (TargetRow < 1) {
+			TargetRow = 1;
+		}
+
+		if (TargetRow > VtHeight) {
+			TargetRow = VtHeight;
+		}
+
+		if (TargetCol < 1) {
+			TargetCol = 1;
+		}
+
+		if (TargetCol > VtWidth) {
+			TargetCol = VtWidth;
+		}
+
+		//
+		// 0031: the CUP is emitted whenever the console cursor moved,
+		// AND whenever the cycle emitted anything at all. Row
+		// repaints address rows with absolute CUPs, so an output
+		// cycle moves the terminal cursor around; the last row
+		// repaint parks it on the last repainted row - usually the
+		// bottom row (the dirty rows after a scroll, or the full
+		// repaint of a fresh session). A cycle which emits output
+		// but skips the final CUP (which the 0028 "only when it
+		// moved" rule allowed whenever the console cursor was at
+		// the same position as the stale cached one - e.g. after a
+		// resize or a scroll) leaves the terminal cursor parked on
+		// the bottom row while the console cursor is four lines up:
+		// exactly the "cursor always shows up at the end of the
+		// terminal, in the last line, even with only 4 lines in
+		// screen" report. A cycle which emitted nothing stays
+		// byte-silent, preserving the 0028 property which lets the
+		// terminal start mouse selections on an idle console.
+		//
+
+		if (VtOutUsed != 0 || TargetRow != VtLastSentCursorRow ||
 			TargetCol != VtLastSentCursorCol) {
 
-			if (TargetRow > 0 && TargetCol > 0) {
-				VtOutCup((ULONG) TargetRow, (ULONG) TargetCol);
+			VtOutCup((ULONG) TargetRow, (ULONG) TargetCol);
 
-				VtLastSentCursorRow = TargetRow;
-				VtLastSentCursorCol = TargetCol;
-			}
+			VtLastSentCursorRow = TargetRow;
+			VtLastSentCursorCol = TargetCol;
 		}
 	}
 
@@ -1319,6 +1353,16 @@ DWORD WINAPI ConPtyOutputThread(
                         continue;
                 }
 
+                //
+                // 0032: adopt the initial window origin so the
+                // origin-guard below does not fire on the very first
+                // render cycle (the full repaint of a fresh session
+                // already covers it).
+                //
+
+                VtLastWindowTop = Info.srWindow.Top;
+                VtLastWindowLeft = Info.srWindow.Left;
+
                 VtDirtyAllRows();
         }
 
@@ -1328,19 +1372,9 @@ DWORD WINAPI ConPtyOutputThread(
                 SHORT WindowWidth;
                 SHORT WindowHeight;
 		ULONG OutputBytes;
+                BOOLEAN SkipRender;
 
-                //
-                // 0031: adaptive poll (see the constants above the state).
-                // The sleep happens at the END of the previous cycle's
-                // knowledge: while changes keep arriving, the fast rate is
-                // kept; after VT_OUTPUT_IDLE_CYCLES_BEFORE_BACKOFF quiet
-                // cycles, the slow rate serves the idle terminal. The
-                // cycle itself updates VtIdleCycles below.
-                //
-
-                Sleep(VtIdleCycles >= VT_OUTPUT_IDLE_CYCLES_BEFORE_BACKOFF
-                        ? VT_OUTPUT_POLL_MS_IDLE
-                        : VT_OUTPUT_POLL_MS_ACTIVE);
+                Sleep(VT_OUTPUT_POLL_MS);
 
                 //
                 // 0028: a CPR reply disagreed with the renderer's
@@ -1357,6 +1391,15 @@ DWORD WINAPI ConPtyOutputThread(
                         VtDirtyAllRows();
                         ConPtyAgentState.ResyncNeeded = FALSE;
                         ++ConPtyAgentState.ResyncCount;
+
+                        //
+                        // 0031: the full repaint this cycle requires
+                        // the grid read and diff to actually run, so
+                        // the cheap-poll fast path is invalidated
+                        // here too.
+                        //
+
+                        VtPollStateValid = FALSE;
                 }
 
                 //
@@ -1398,6 +1441,21 @@ DWORD WINAPI ConPtyOutputThread(
                         VtDirtyAllRows();
 
                         //
+                        // 0031: a new grid means the previous geometry's
+                        // poll state and reported-cursor position are
+                        // meaningless; invalidate both. The full
+                        // repaint which follows emits the end-of-cycle
+                        // CUP (any output guarantees it now), so the
+                        // terminal cursor is re-parked at the console
+                        // cursor rather than wherever the resize
+                        // repaint's last row left it.
+                        //
+
+                        VtPollStateValid = FALSE;
+                        VtLastSentCursorRow = 0;
+                        VtLastSentCursorCol = 0;
+
+                        //
                         // 0027: a new grid means the previous grid contents
                         // are meaningless as a diff base, so the whole
                         // screen is repainted this cycle; also reset the
@@ -1418,32 +1476,28 @@ DWORD WINAPI ConPtyOutputThread(
                         VtOutByte(';');
                         VtOutDecimal((ULONG) WindowWidth);
                         VtOutByte('t');
-
-                        //
-                        // 0031: a new grid is rendered against a new
-                        // window origin too - adopt it now so the guard
-                        // below does not double-fire on the resize cycle.
-                        //
-
-                        VtLastWindowTop = Info.srWindow.Top;
-                        VtLastWindowLeft = Info.srWindow.Left;
                 }
 
                 //
-                // 0031: the window origin moved without the size
-                // changing (the console scrolled its visible window over
-                // the buffer while we were not mirroring that scroll,
-                // e.g. a windowless console re-clamping its window).
-                // Every row is now different content in the same
-                // window-relative coordinates, so the diff base is
-                // invalid: repaint everything this cycle. Without this,
-                // rows which happen to read the same at both origins
-                // are skipped as "unchanged" while the terminal's
+                // 0032: the window origin moved without the size
+                // changing (the console scrolled its visible window
+                // over the buffer while we were not mirroring that
+                // scroll, e.g. a windowless console re-clamping its
+                // window). Every row is now different content in the
+                // same window-relative coordinates, so the diff base
+                // is invalid: repaint everything this cycle, and
+                // reset the scroll-detection base or the re-read
+                // looks like a giant "scroll". Without this, rows
+                // which happen to read the same at both origins are
+                // skipped as "unchanged" while the terminal's
                 // scrollback disagrees with the console by the origin
                 // delta - on Zed, the terminal showed the first 6-8
                 // lines (one origin's worth) and selection could not
-                // reach anything past them until the user had filled
-                // the console past a full screen's worth of output.
+                // reach anything past them until the console had been
+                // filled past a full screen's worth of output. The
+                // cheap poll already skips render cycles whose window
+                // rectangle is unchanged, so this only fires when the
+                // origin actually moved.
                 //
 
                 if (Info.srWindow.Top != VtLastWindowTop ||
@@ -1453,17 +1507,56 @@ DWORD WINAPI ConPtyOutputThread(
                         VtLastWindowTop = Info.srWindow.Top;
                         VtLastWindowLeft = Info.srWindow.Left;
 
-                        //
-                        // The scroll-detection base must also reset, or
-                        // the re-read looks like a giant "scroll".
-                        //
-
                         ZeroMemory(
                                 VtPrev,
                                 (ULONG) VtWidth * (ULONG) VtHeight * sizeof(CHAR_INFO));
                 }
 
-                VtRenderCycle(&Info);
+                //
+                // 0031: the cheap poll. If the geometry, window
+                // rectangle and cursor position are all unchanged
+                // since the previous poll, and the periodic full
+                // scrape is not due yet, the grid read and the row
+                // diff are skipped this cycle: nothing interactive
+                // changed (every user-visible console write moves
+                // the cursor or the window), and the fast path costs
+                // one GetConsoleScreenBufferInfo call instead of a
+                // full-screen ReadConsoleOutputW plus a grid compare.
+                // This is the same shape as winpty's scraper, which
+                // on every 25 ms poll reads only the dirty line
+                // range rather than the whole buffer.
+                //
+
+                SkipRender = (VtPollStateValid &&
+                        Cycle - VtLastFullScrapeCycle < VT_FULL_SCRAPE_MAX_CYCLES &&
+                        Info.dwCursorPosition.X == VtLastPollCursorX &&
+                        Info.dwCursorPosition.Y == VtLastPollCursorY &&
+                        Info.srWindow.Left == VtLastPollWindowLeft &&
+                        Info.srWindow.Top == VtLastPollWindowTop &&
+                        Info.srWindow.Right == VtLastPollWindowRight &&
+                        Info.srWindow.Bottom == VtLastPollWindowBottom &&
+                        Info.dwSize.X == VtLastPollBufferWidth &&
+                        Info.dwSize.Y == VtLastPollBufferHeight);
+
+                if (!SkipRender) {
+                        VtRenderCycle(&Info);
+
+                        //
+                        // 0031: record the poll state and the cycle
+                        // which last performed a full grid read.
+                        //
+
+                        VtLastPollCursorX = Info.dwCursorPosition.X;
+                        VtLastPollCursorY = Info.dwCursorPosition.Y;
+                        VtLastPollWindowLeft = Info.srWindow.Left;
+                        VtLastPollWindowTop = Info.srWindow.Top;
+                        VtLastPollWindowRight = Info.srWindow.Right;
+                        VtLastPollWindowBottom = Info.srWindow.Bottom;
+                        VtLastPollBufferWidth = Info.dwSize.X;
+                        VtLastPollBufferHeight = Info.dwSize.Y;
+                        VtLastFullScrapeCycle = Cycle;
+                        VtPollStateValid = TRUE;
+                }
 
                 //
                 // Cursor visibility.
@@ -1560,20 +1653,6 @@ DWORD WINAPI ConPtyOutputThread(
                 if (VtOutUsed != 0) {
                         ConPtyWriteOutput(VtOut, VtOutUsed);
                         VtOutUsed = 0;
-                }
-
-                //
-                // 0031: idle tracking for the adaptive poll. A cycle
-                // which emitted anything is activity; a quiet cycle
-                // counts toward the backoff. Cursor/title/client polls
-                // do not count - they are the renderer's own
-                // housekeeping, not terminal activity.
-                //
-
-                if (OutputBytes != 0) {
-                        VtIdleCycles = 0;
-                } else {
-                        ++VtIdleCycles;
                 }
 
                 //

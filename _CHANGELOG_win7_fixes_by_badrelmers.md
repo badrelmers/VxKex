@@ -2019,3 +2019,70 @@ Files changed: `KexConPTY/vtoutput.c`,
 (new), `_README_win7_fixes_by_badrelmers.md` (plus this changelog).
 
 by badrelmers
+
+## 0032 (26-Dec-2026): the 31_badr2351 adoption round — ferrite fixed properly, the terminal CPU fixed at the source, Zed's selection fixed at the root
+
+The 31_badr2351 branch (built from the same 0026 base) solved three of
+the same problems with better answers than our 0031. It was compared
+file by file and the better answers were adopted; our own 0031
+half-measures were reverted where they were wrong.
+
+1. **ferrite's WGL death — our 0031 fix was wrong, the branch's is
+   right.** The ferrite .vxl log showed the app calling our
+   `Ext_wglCreateContextAttribsARB` for GL 3.3 and 2.0 and getting NULL
+   both times. The real cause: on Windows 7, `wglGetProcAddress` can
+   only reach the ICD once a context is current on the calling thread,
+   and ferrite's FIRST context creation goes through the attribs path.
+   Our 0031 answer (hand the trampoline out only when the ICD has it)
+   was backwards — callers cache the probe result and call the pointer
+   anyway. Adopted: resolve the entry point through a temporary
+   bootstrap context (create temp context, make current, resolve,
+   unwind), and when even that fails, serve a plain
+   `wglCreateContext` compatibility context instead of NULL.
+   Trampoline handout back to unconditional.
+
+2. **Terminal idle CPU — the adaptive poll was treating the symptom.**
+   The old code (0026–0031) read and diffed the ENTIRE visible grid on
+   every poll cycle, idle or not. That full-screen ReadConsoleOutputW
+   per 10 ms was the 4%; the 0031 adaptive poll still scraped fully
+   every cycle, which is why rscode went to 10% while busy and stayed
+   at 4% (50 ms idle, full scrapes) after the terminal closed. Adopted
+   from the branch: flat 25 ms poll (winpty's value) + the cheap poll
+   — when the console cursor, window rectangle and buffer geometry are
+   all unchanged, the grid read and the diff are skipped entirely
+   (a full scrape still runs every 8th cycle = 200 ms worst case,
+   which covers in-place-only writes like spinners). An idle console
+   now produces zero bytes and one GetConsoleScreenBufferInfo per
+   25 ms.
+
+3. **Zed's selection and cursor — the 31-branch rules adopted, our
+   origin guard kept.** The end-of-cycle CUP is emitted whenever the
+   cycle emitted ANY output (row repaints park the terminal cursor on
+   the last repainted row — the "cursor always on the last line with
+   4 lines of content" report), and the target row/col is clamped
+   into the grid. The window-origin guard from our first 0031 round
+   (diff base invalidation when the origin moves without a size
+   change — the "selection stops after 6-8 lines" fix) is kept on top.
+   The "double-click selection done and canceled quickly" symptom was
+   the idle byte stream itself: a terminal receiving output abandons
+   in-progress selections, and the old renderer emitted bytes on
+   every cycle. With the cheap poll, an idle console is byte-silent,
+   so selections start and hold.
+
+4. **The full regression audit** is now `__badrelmers/README-REGRESSIONS.md`:
+   every patch's global blast radius, the four confirmed regressions
+   and their fixes, and the Chrome 32/64 analysis (six .vxl logs read
+   end to end: every chrome process dies at a different early point
+   with zero failing VxKex-interposed calls logged — the evidence
+   needed to bisect it further has to come from the chrome side:
+   stock-VxKex baseline retest, WER LocalDumps, ASH toggles).
+
+Version bumped to **1.2.3.2397**.
+
+Files changed: `01-Extended DLLs/KxDx/opengl.c`,
+`KexConPTY/vtoutput.c`, `00-Common Headers/vautogen.h`,
+`01-Development Utilities/vautogen/vautogen.ini`,
+`__badrelmers/README-REGRESSIONS.md` (new),
+`_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
+
+by badrelmers
