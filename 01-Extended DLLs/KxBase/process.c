@@ -369,16 +369,61 @@ TryAgain:
 		// by accident.
 		LastError = GetLastError();
 
-		if (AlreadyTriedAgain) {
-			KexLogWarningEvent(
-				L"UpdateProcThreadAttribute failed despite modifying parameters.\r\n\r\n"
-				L"Win32 error: (%d) %s",
-				LastError, Win32ErrorAsString(LastError));
+		//
+		// 0036: log every failure of the real Win7 UpdateProcThreadAttribute
+		// at warning severity, with the attribute number, its size and the
+		// exact Win32 error. The Release build compiles KexLogDebugEvent out,
+		// and the Chrome x32 GPU error_code=17 investigation had no
+		// VxKex-side trace of the failing call at all; without this line the
+		// next log cannot even say which attribute failed.
+		//
 
-			ASSERT (FALSE);
+		KexLogWarningEvent(
+			L"UpdateProcThreadAttribute failed: attribute 0x%08x, size %u, "
+			L"win32 error (%d) %s%s",
+			(ULONG) Attribute,
+			(ULONG) Size,
+			LastError,
+			Win32ErrorAsString(LastError),
+			AlreadyTriedAgain ? L" (after mitigation-policy retry)" : L"");
+
+		if (AlreadyTriedAgain) {
+			//
+			// 0036: the mitigation-policy strip retry also failed. The
+			// original code warned and returned FALSE here, which failed
+			// the whole Chromium broker launch (SBOX_ERROR_PROC_THREAD_
+			// ATTRIBUTES). The mitigation attributes are best-effort on
+			// Windows 7 - the same policy the default case below applies
+			// to attributes Windows 7 does not know - so pretend success
+			// instead.
+			//
+
+			Success = TRUE;
+			LastError = ERROR_SUCCESS;
 		} else {
-			if (LastError == ERROR_NOT_SUPPORTED) {
+			//
+			// 0036: the switch below now fires for ANY error, not only for
+			// ERROR_NOT_SUPPORTED. Wine's kernel32 returns ERROR_NOT_
+			// SUPPORTED for attributes the OS does not know, but real
+			// Windows 7 kernels have also been observed rejecting them
+			// with ERROR_INVALID_PARAMETER - and the 0034 gating on
+			// ERROR_NOT_SUPPORTED alone left exactly that case silently
+			// failing, which is why the GPU error_code=17 spiral survived
+			// patch 0034 unchanged.
+			//
+
+			{
 				switch (Attribute) {
+				case PROC_THREAD_ATTRIBUTE_PARENT_PROCESS:
+				case PROC_THREAD_ATTRIBUTE_HANDLE_LIST:
+				case PROC_THREAD_ATTRIBUTE_IDEAL_PROCESSOR:
+					//
+					// 0036: Windows 7 native attributes - a failure here
+					// is a genuine caller error (e.g. a wrong value size),
+					// so report it as-is rather than pretending success.
+					//
+
+					break;
 				case PROC_THREAD_ATTRIBUTE_JOB_LIST:
 					//
 					// 0034: the JOB_LIST attribute (0x0002000D) is a
@@ -403,10 +448,19 @@ TryAgain:
 							(CONST HANDLE *) Value,
 							Size / sizeof(HANDLE));
 
+						KexLogWarningEvent(
+							L"UpdateProcThreadAttribute(JOB_LIST): emulated on "
+							L"Windows 7; %u job handle(s) recorded against "
+							L"attribute list %p (win32 error was (%d) %s)",
+							(ULONG) (Size / sizeof(HANDLE)),
+							AttributeList,
+							LastError,
+							Win32ErrorAsString(LastError));
+
 						return TRUE;
 					}
 
-					KexLogDebugEvent(
+					KexLogWarningEvent(
 						L"PROC_THREAD_ATTRIBUTE_JOB_LIST specified with "
 						L"invalid parameters. Ignoring.");
 
@@ -467,11 +521,20 @@ TryAgain:
 
 						MitigationPolicy = (*(PULONG) Value) & PROCESS_CREATION_MITIGATION_POLICY_VALID_MASK;
 						Value = &MitigationPolicy;
-				
+
 						AlreadyTriedAgain = TRUE;
 						goto TryAgain;
 					}
-				
+
+					//
+					// 0036: the retry already failed once - the warning at
+					// the top of the failure branch named the error - and
+					// we pretend success (the Win7 attributes are
+					// best-effort for a broker that only needs its child
+					// created). The AlreadyTriedAgain branch above now
+					// handles this; unreachable in practice.
+					//
+
 					break;
 				default:
 					// Just pretend we succeeded and hope nothing bad happens.
@@ -482,9 +545,9 @@ TryAgain:
 					break;
 				}
 			}
-		}
 
-		SetLastError(LastError);
+			SetLastError(LastError);
+		}
 	}
 
 	return Success;

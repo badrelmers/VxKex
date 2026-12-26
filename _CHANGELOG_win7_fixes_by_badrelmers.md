@@ -2263,3 +2263,74 @@ Files changed: `01-Extended DLLs/KxBase/joblist.c`,
 `_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
 
 by badrelmers
+
+## 0036 (26-Dec-2026): the Chrome x32 GPU error_code=17 spiral SURVIVED 0034 — the silent-failure hole in Ext_UpdateProcThreadAttribute
+
+The user installed the 2400 build (0034+0035, JOB_LIST emulation
+included) and Chrome 110 x32 still fails the same way: loggg shows
+`GPU process launch failed: error_code=17` nine times, then
+`FATAL:gpu_data_manager_impl_private.cc(440)] GPU process isn't usable.
+Goodbye.`; the crashpad dump is that final int3 (0x80000003) in the
+browser process, thread 2848 — not a separate crash. No GPU/renderer
+child vxl exists: the children are never created.
+
+What the logs prove:
+
+1. The browser's chrome.dll **does** import kxbase (`Rewrote DLL
+   import: KERNEL32.dll -> kxbase` in the browser vxl), so
+   ::UpdateProcThreadAttribute from the sandbox broker resolves to our
+   Ext_UpdateProcThreadAttribute.
+2. Every child that *did* start (crashpad-handler at 21:06:28, the
+   network utility at 21:06:35 with `--service-sandbox-type=none`) went
+   through the **non-sandboxed** launch path (base::LaunchProcess ->
+   CreateProcessW), which never touches StartupInformationHelper. Only
+   the sandboxed SpawnTarget children (GPU, renderer) fail, and they
+   all fail with 17 — so the failure is inside
+   StartupInformationHelper::BuildStartupInformation (the one place
+   that returns SBOX_ERROR_PROC_THREAD_ATTRIBUTES = 17).
+3. The vxl carries **zero** warnings from kxbase. In the 2400 build,
+   the only warning the interposition could emit was "failed despite
+   modifying parameters" (mitigation retry exhausted), and the JOB_LIST
+   registration logged at *debug* severity, which the Release build
+   compiles out entirely. So the failing call left no trace at all.
+
+The hole (0034's, and 0021's before it): the switch that emulates
+JOB_LIST / PSEUDOCONSOLE / MITIGATION_POLICY only fired when Win7
+kernel32 returned **exactly ERROR_NOT_SUPPORTED**. Any other error from
+UpdateProcThreadAttribute — and real Win7 kernels do reject unknown
+attribute numbers with ERROR_INVALID_PARAMETER too, unlike Wine's
+ERROR_NOT_SUPPORTED — fell straight through to `return Success` =
+FALSE, *silently*, failing the whole broker launch with no log line.
+
+**Fix (0036), in `01-Extended DLLs/KxBase/process.c`:**
+
+1. The attribute switch now fires for **any** error, not only
+   ERROR_NOT_SUPPORTED (a comment states why: Wine's behavior is not
+   gospel for real Win7 kernels).
+2. Every failure of the real OS call is logged at **warning**
+   severity — visible in Release builds — with the attribute number,
+   size, exact Win32 error, and whether we already retried:
+   `"UpdateProcThreadAttribute failed: attribute 0x%08x, size %u,
+   win32 error (%d) %s"`. The JOB_LIST registration itself also logs
+   a warning ("emulated on Windows 7; N job handle(s) recorded...").
+   The next vxl will name the exact attribute and error even if the
+   launch still fails.
+3. The exhausted mitigation-policy retry no longer returns FALSE:
+   Win7 mitigation attributes are best-effort for a broker that just
+   needs its child created; we now pretend success (this was the other
+   silent FALSE path).
+4. Native Win7 attributes that genuinely fail on caller error
+   (PARENT_PROCESS, HANDLE_LIST, IDEAL_PROCESSOR) still report the
+   failure as-is.
+
+No change to the ConPTY or joblist emulation logic itself; 0034's
+shadow tables are untouched.
+
+Version bumped to **1.2.3.2401** (vautogen.h + vautogen.ini).
+
+Files changed: `01-Extended DLLs/KxBase/process.c`,
+`00-Common Headers/vautogen.h`,
+`01-Development Utilities/vautogen/vautogen.ini`,
+`_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
+
+by badrelmers
