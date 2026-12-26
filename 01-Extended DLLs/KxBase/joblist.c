@@ -353,6 +353,7 @@ KXBASEAPI BOOL WINAPI Ext_CreateProcessAsUserW(
 	OUT	LPPROCESS_INFORMATION		ProcessInformation)
 {
 	BOOL Success;
+	ULONG CreateProcessError;
 
 	Success = CreateProcessAsUserW(
 		TokenHandle,
@@ -367,20 +368,126 @@ KXBASEAPI BOOL WINAPI Ext_CreateProcessAsUserW(
 		StartupInfo,
 		ProcessInformation);
 
-	if (Success &&
+	CreateProcessError = GetLastError();
+
+	//
+	// 0037: the 0036 log round proved the attribute-set phase now succeeds
+	// (the GPU error moved from SBOX_ERROR_PROC_THREAD_ATTRIBUTES, 17, to
+	// SBOX_ERROR_CREATE_PROCESS, 18), i.e. the real CreateProcessAsUserW
+	// is now what fails on Windows 7 - and nothing logged which win32
+	// error it returned, which kept the root cause invisible. Log every
+	// failure at warning severity with the flags, the STARTUPINFO cb and
+	// the exact error so the next vxl names it.
+	//
+
+	if (!Success) {
+		KexLogWarningEvent(
+			L"CreateProcessAsUserW failed: win32 error (%d) %s\r\n"
+			L"    flags: 0x%08lx, inherit: %u, startupinfo cb: %lu%s",
+			CreateProcessError,
+			Win32ErrorAsString(CreateProcessError),
+			CreationFlags,
+			(ULONG) InheritHandles,
+			StartupInfo != NULL ? StartupInfo->cb : 0,
+			(CreationFlags & EXTENDED_STARTUPINFO_PRESENT) ? L" (extended)" : L"");
+	}
+
+	//
+	// 0037: the same log round showed Chrome 110's broker believing it
+	// runs on Windows 8+ (it passed an 8-byte mitigation-policy attribute,
+	// which only a GetVersion() >= WIN8 code path produces), so it takes
+	// the extended-attribute CreateProcess path. When the real Windows 7
+	// CreateProcessAsUserW rejects that path outright, retry once with a
+	// plain STARTUPINFO - no EXTENDED_STARTUPINFO_PRESENT, no attribute
+	// list, none of the mitigations the OS-side list carried. The child
+	// still gets the job (the shadow table below), the lockdown token
+	// (still the first argument) and the broker's post-startup work
+	// (SetThreadToken, the suspended-thread mitigations that
+	// ApplyProcessMitigationsToSuspendedProcess performs); what is lost
+	// are only the creation-time mitigation bits, which Windows 7 barely
+	// honors anyway (0036 already strips them to the Win7 mask).
+	//
+
+	if (!Success &&
 		(CreationFlags & EXTENDED_STARTUPINFO_PRESENT) &&
 		StartupInfo != NULL &&
 		StartupInfo->cb >= sizeof(STARTUPINFOEXW)) {
 
+		STARTUPINFOW PlainStartupInfo;
+		ULONG PlainCreationFlags;
+		ULONG RetryError;
+
+		RtlCopyMemory(
+			&PlainStartupInfo,
+			StartupInfo,
+			sizeof(STARTUPINFOW));
+
+		PlainStartupInfo.cb = sizeof(STARTUPINFOW);
+		PlainCreationFlags = CreationFlags & ~EXTENDED_STARTUPINFO_PRESENT;
+
+		Success = CreateProcessAsUserW(
+			TokenHandle,
+			ApplicationName,
+			CommandLine,
+			ProcessAttributes,
+			ThreadAttributes,
+			InheritHandles,
+			PlainCreationFlags,
+			Environment,
+			CurrentDirectory,
+			&PlainStartupInfo,
+			ProcessInformation);
+
+		RetryError = GetLastError();
+
+		if (Success) {
+			KexLogWarningEvent(
+				L"CreateProcessAsUserW retry without the extended "
+				L"attribute list succeeded (flags 0x%08lx; first attempt "
+				L"failed with win32 error (%d) %s)",
+				PlainCreationFlags,
+				CreateProcessError,
+				Win32ErrorAsString(CreateProcessError));
+		} else {
+			KexLogWarningEvent(
+				L"CreateProcessAsUserW retry without the extended attribute "
+				L"list also failed: win32 error (%d) %s",
+				RetryError,
+				Win32ErrorAsString(RetryError));
+		}
+
+		CreateProcessError = RetryError;
+	}
+
+	if (Success) {
+		//
+		// The job assignment the JOB_LIST shadow table owes the caller
+		// (0034). On the retry path the attribute list was not passed to
+		// the OS, but the shadow table still holds the recorded jobs for
+		// the original AttributeList pointer, so look that up - it is the
+		// STARTUPINFOEX the caller handed us, not the plain copy.
+		//
+
 		LPPROC_THREAD_ATTRIBUTE_LIST AttributeList;
 
-		AttributeList = ((LPSTARTUPINFOEXW) StartupInfo)->lpAttributeList;
+		if ((CreationFlags & EXTENDED_STARTUPINFO_PRESENT) &&
+			StartupInfo != NULL &&
+			StartupInfo->cb >= sizeof(STARTUPINFOEXW)) {
+
+			AttributeList = ((LPSTARTUPINFOEXW) StartupInfo)->lpAttributeList;
+		} else {
+			AttributeList = NULL;
+		}
 
 		if (AttributeList != NULL) {
 			KexJobAssignJobsToCreatedProcess(
 				AttributeList,
 				ProcessInformation->hProcess);
 		}
+	}
+
+	if (!Success) {
+		SetLastError(CreateProcessError);
 	}
 
 	return Success;

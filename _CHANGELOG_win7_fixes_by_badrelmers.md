@@ -2334,3 +2334,67 @@ Files changed: `01-Extended DLLs/KxBase/process.c`,
 `_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
 
 by badrelmers
+
+## 0037 (26-Dec-2026): Chrome x32 GPU launch moved from error 17 to error 18 — CreateProcessAsUserW now the failing call; Ext_CreateProcessAsUserW logs it and retries without the attribute list
+
+The user installed the 2401 build (0036) and Chrome 110 x32 progressed:
+loggg now shows `GPU process launch failed: error_code=18` nine times
+(SBOX_ERROR_CREATE_PROCESS — was 17) before the same
+`GPU process isn't usable. Goodbye.` fatal. The 0036 warnings are
+visible in the Release vxl and show the full per-launch attribute
+sequence, 23 times:
+
+1. `attribute 0x00020007, size 8, win32 error (24)` — the
+   MITIGATION_POLICY attribute passed with an **8-byte** policy, which
+   only a `GetVersion() >= WIN8` code path produces: Chrome's version
+   queries are being answered as a newer OS (which is also what lets
+   Chrome 110 run on 7 at all). Win7 kernel32 wants 4 bytes and returns
+   ERROR_BAD_LENGTH; the 0034 strip-retry then succeeded (no
+   "after mitigation-policy retry" warning follows).
+2. `attribute 0x0002001a, size 4, win32 error (50)` — the
+   COMPONENT_FILTER (KTM) attribute, pretended-success per the 0036
+   catch-all; Chromium tolerates it.
+3. `attribute 0x0002000d, size 4, win32 error (50)` — the JOB_LIST
+   attribute, and the emulation fired every single time:
+   `UpdateProcThreadAttribute(JOB_LIST): emulated on Windows 7; 1 job
+   handle(s) recorded`.
+
+So the whole attribute phase now succeeds and `BuildStartupInformation`
+returns true; the launch dies inside `TargetProcess::Create` when the
+real `CreateProcessAsUserW` itself returns FALSE (that is the only
+remaining source of 18) — and nothing logged which win32 error it
+returned. Every successfully-launched child in the log set (crashpad
+handler, the `--service-sandbox-type=none` network utility) again went
+through the non-sandboxed `CreateProcessW` path; only the sandboxed
+broker children fail.
+
+**Fix (0037), in `01-Extended DLLs/KxBase/joblist.c`
+(Ext_CreateProcessAsUserW):**
+
+1. Every failure of the real CreateProcessAsUserW is now logged at
+   warning severity — visible in Release — with the exact win32 error,
+   the creation flags, InheritHandles and the STARTUPINFO cb, including
+   whether EXTENDED_STARTUPINFO_PRESENT was set. The next vxl will name
+   the OS error precisely.
+2. When the extended-attribute path fails, we retry once with a plain
+   STARTUPINFO (no EXTENDED_STARTUPINFO_PRESENT, no attribute list).
+   Rationale: because Chrome 110 thinks it runs on Win8+, it uses the
+   creation-time mitigation attributes Win7 rejects at
+   CreateProcessAsUserW; the plain retry still carries the lockdown
+   token (first argument), the shadow-table job assignment, and the
+   broker's post-creation suspended-thread work — what is lost is only
+   the creation-time mitigation bits, which 0036 already strips to the
+   Win7 mask (DEP/ATL thunk/SEHOP) on the first path anyway.
+3. The job assignment consults the caller's original STARTUPINFOEX
+   attribute list on both paths (on the retry path the OS never saw the
+   list, but the shadow table keyed on it still holds the jobs).
+4. Last-error is preserved across both attempts.
+
+Version bumped to **1.2.3.2402** (vautogen.h + vautogen.ini).
+
+Files changed: `01-Extended DLLs/KxBase/joblist.c`,
+`00-Common Headers/vautogen.h`,
+`01-Development Utilities/vautogen/vautogen.ini`,
+`_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
+
+by badrelmers
