@@ -355,6 +355,32 @@ KXBASEAPI BOOL WINAPI Ext_CreateProcessAsUserW(
 	BOOL Success;
 	ULONG CreateProcessError;
 
+	//
+	// 0038: the 2402 round produced a decisive contradiction: the vxl
+	// showed the 0034/0036 joblist.c behavior (JOB_LIST emulation, the
+	// attribute warnings) firing in the browser process, but the 0037
+	// failure logging in this very function never appeared even though
+	// the GPU launch failed nine times with SBOX_ERROR_CREATE_PROCESS
+	// - whose only return site in Chromium 110 is the
+	// ::CreateProcessAsUserW call this function forwards. Since the
+	// broker's chrome.dll import table is provably rewritten to kxbase
+	// ("Rewrote DLL import: KERNEL32.dll -> kxbase" for chrome.dll in the
+	// same vxl), the Ext_ must be reached; an entry log at warning
+	// severity makes the presence/absence of this function visible in
+	// every future vxl regardless of outcome. (Its absence in the next
+	// log set would point at a stale kxbase.DLL - see the 0038 KxBase
+	// build marker in dllmain.c.)
+	//
+
+	if (CreationFlags & EXTENDED_STARTUPINFO_PRESENT) {
+		KexLogWarningEvent(
+			L"Ext_CreateProcessAsUserW: entry (flags 0x%08lx, inherit %u, "
+			L"startupinfo cb %lu)",
+			CreationFlags,
+			(ULONG) InheritHandles,
+			StartupInfo != NULL ? StartupInfo->cb : 0);
+	}
+
 	Success = CreateProcessAsUserW(
 		TokenHandle,
 		ApplicationName,

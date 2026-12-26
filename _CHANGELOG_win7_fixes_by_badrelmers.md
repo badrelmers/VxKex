@@ -2398,3 +2398,62 @@ Files changed: `01-Extended DLLs/KxBase/joblist.c`,
 `_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
 
 by badrelmers
+
+## 0038 (26-Dec-2026): 2402 round diagnosed — the 0037 logging never ran; KxBase now carries a build marker and Ext_CreateProcessAsUserW logs its entry
+
+The user installed the 2402 build (0037) and Chrome 110 x32 still failed
+with the same nine `GPU process launch failed: error_code=18` entries and
+the same `GPU process isn't usable. Goodbye.` fatal. The new vxl set was
+decisive in a different way than expected:
+
+- The KxDx build marker reads `VxKex 1.2.3.2402`, so the 0037 delivery
+  was installed.
+- The per-launch attribute warnings fired again (23 bursts of the same
+  sequence: mitigation size-8 error 24, component filter error 50, job
+  list error 50 + the JOB_LIST emulation note) — code from joblist.c.
+- But **none of the 0037 warning logs** from
+  `Ext_CreateProcessAsUserW` appeared, even though error 18's only
+  return site in Chromium 110 is the `::CreateProcessAsUserW` call that
+  function forwards (`sandbox/win/src/target_process.cc` line 148,
+  confirmed against the v110 sources: no other file returns 18).
+- The same vxl proves the broker's imports are rewritten to kxbase
+  (`Rewrote DLL import: KERNEL32.dll -> kxbase` for chrome.dll), so the
+  call path reaches kxbase.
+
+The only consistent explanation: **the kxbase.DLL the browser loaded is
+the 0036-era binary** (it contains 0034/0036 joblist.c behavior but not
+0037's additions) while kxdx.DLL was updated to 2402 — a stale build or
+stale install of that one DLL. kxbase had no build marker of its own, so
+this was undetectable from the log. (The successful network utility
+child went through the unsandboxed `CreateProcessW` path —
+`Sandbox::kNetwork` with `--service-sandbox-type=none` is an
+unsandboxed sandbox type in v110 — consistent with every sandboxed
+spawn failing.)
+
+**Fix (0038):**
+
+1. `01-Extended DLLs/KxBase/dllmain.c`: on DLL_PROCESS_ATTACH, kxbase
+   now logs a build marker of its own (same pattern as KxDx's):
+   `KxBase build marker: VxKex <version> + win7-fixes patch 0038 ...`.
+   Every future vxl states exactly which kxbase build the process
+   loaded; a stale binary is visible immediately.
+2. `01-Extended DLLs/KxBase/joblist.c`
+   (`Ext_CreateProcessAsUserW`): entry logging at warning severity for
+   every extended (EXTENDED_STARTUPINFO_PRESENT) call — flags, inherit,
+   STARTUPINFO cb. Presence or absence of this line in the next vxl is
+   decisive: present + a following "CreateProcessAsUserW failed" line
+   gives the exact win32 error and the plain-STARTUPINFO retry outcome
+   (the 0037 machinery); absent next to a KxBase marker ≥ 0038 means
+   the broker bypasses kxbase entirely; absent with no marker at all
+   means the stale-binary problem happened again.
+3. The 0037 failure logging and plain-STARTUPINFO retry are unchanged.
+
+Version bumped to **1.2.3.2403** (vautogen.h + vautogen.ini).
+
+Files changed: `01-Extended DLLs/KxBase/dllmain.c`,
+`01-Extended DLLs/KxBase/joblist.c`,
+`00-Common Headers/vautogen.h`,
+`01-Development Utilities/vautogen/vautogen.ini`,
+`_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
+
+by badrelmers
