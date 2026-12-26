@@ -42,6 +42,12 @@
 //                                       TEB in KexpRewriteImportTableDllNameInPlace.
 //     vxiiduu              24-Sep-2026  Rewrite msvcrt.dll imports for console
 //                                       ANSI support through msvcrt!printf
+//     badrelmers           27-Dec-2026  0039: also rewrite the DELAY import
+//                                       directory's DLL names (Chromium's
+//                                       sandbox broker calls CreateProcessAsUserW
+//                                       through delay-loaded ADVAPI32, which
+//                                       resolved to the real OS and bypassed
+//                                       kxbase entirely).
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -934,6 +940,103 @@ NTSTATUS KexRewriteImageImportDirectory(
 	} while ((++ImportDescriptor)->Name != 0);
 
 SkipNormalImportRewrite:
+
+	//
+	// 0039: rewrite the DELAY import directory's DLL names as well.
+	//
+	// The 2403 log round proved that Chromium's sandbox broker calls
+	// CreateProcessAsUserW through a DELAY-LOADED ADVAPI32.dll (Chromium
+	// delayloads advapi32 in "delayloads_not_for_child_dll", and the
+	// linker binds CreateProcessAsUserW to the advapi32 forwarder). The
+	// delay-load helper resolves the DLL with LoadLibrary("ADVAPI32.dll")
+	// using the name string stored in the DELAY import descriptor - a
+	// separate directory from IMAGE_DIRECTORY_ENTRY_IMPORT which the
+	// original rewrite loop above never touches. The name therefore
+	// resolved to the REAL advapi32/kernel32, bypassing kxbase entirely,
+	// which is why Ext_CreateProcessAsUserW's entry log never fired in a
+	// vxl where the KxBase 2403 build marker, the JOB_LIST emulation (25x)
+	// and the KERNEL32->kxbase static-import rewrite of the very same
+	// chrome.dll were all present, while the GPU launch still failed with
+	// error 18 (SBOX_ERROR_CREATE_PROCESS) nine times.
+	//
+	// Rewriting the delay import DLL names gives delay-loaded modules the
+	// same redirect: "ADVAPI32.dll" becomes "kxadvapi" (whose
+	// CreateProcessAsUserW forwarder was replaced with the kxbase
+	// Ext_CreateProcessAsUserW interposition in patch 0034's def file), so
+	// the delay-load helper now LoadLibrary("kxadvapi.dll") instead and
+	// the call lands in kxbase.
+	//
+	// NOTE: the delay import descriptor's name field is an RVA (not a
+	// virtual address) stored in the descriptor's DllNameRVA field. On modern
+	// images the Attributes.RvaBased bit is set, meaning all the RVAs in
+	// the descriptor are true RVAs; older images store virtual addresses.
+	// VC10+ always produces RVA-style descriptors, and MSVC's
+	// __delayLoadHelper2 reads the name through the same convention, so
+	// handling the RVA case (with a VA fallback for the pre-VS2010 layout) covers
+	// every image this loader will see in practice.
+	//
+
+	{
+		PIMAGE_DATA_DIRECTORY DelayImportDirectory;
+		PIMAGE_DELAYLOAD_DESCRIPTOR DelayDescriptor;
+
+		DelayImportDirectory = &OptionalHeader->DataDirectory[IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT];
+
+		if (OptionalHeader->NumberOfRvaAndSizes >= (IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT + 1) &&
+			DelayImportDirectory->VirtualAddress != 0) {
+
+			DelayDescriptor = (PIMAGE_DELAYLOAD_DESCRIPTOR) RVA_TO_VA(
+				ImageBase, DelayImportDirectory->VirtualAddress);
+
+			//
+			// The delay import directory lives in the same section as the
+			// static import directory in every practically-encountered image,
+			// so the section is already read-write at this point.
+			//
+
+			while (DelayDescriptor->DllNameRVA != 0) {
+				ANSI_STRING ImportedDllNameAnsi;
+				PSTR DllNameBuffer;
+
+				if (DelayDescriptor->Attributes.RvaBased) {
+					DllNameBuffer = (PSTR) RVA_TO_VA(
+						ImageBase, DelayDescriptor->DllNameRVA);
+				} else {
+					// Old-style descriptor: fields hold virtual addresses.
+					DllNameBuffer = (PSTR) DelayDescriptor->DllNameRVA;
+				}
+
+				if (DllNameBuffer == NULL) {
+					goto NextDelayDescriptor;
+				}
+
+				RtlInitAnsiString(&ImportedDllNameAnsi, DllNameBuffer);
+
+				Status = KexpRewriteImportTableDllNameInPlace(
+					&ImportedDllNameAnsi);
+
+				ASSERT (NT_SUCCESS(Status) || Status == STATUS_STRING_MAPPER_ENTRY_NOT_FOUND);
+
+				if (NT_SUCCESS(Status)) {
+					AtLeastOneImportWasRewritten = TRUE;
+					KexLogInformationEvent(
+						L"Rewrote delay-load DLL import: %Z",
+						&ImportedDllNameAnsi);
+				}
+
+NextDelayDescriptor:
+				++DelayDescriptor;
+			}
+
+			//
+			// kernel32's own delay imports (if any) follow the same rule as
+			// its static imports: leave them alone except nothing special is
+			// needed here, because the BaseImageName == kernel32 case above
+			// jumped to SkipNormalImportRewrite only for the static table.
+			// kernel32 has no delay imports in practice.
+			//
+		}
+	}
 
 	// restore old permissions
 	Status = NtProtectVirtualMemory(

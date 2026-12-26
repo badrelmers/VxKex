@@ -2457,3 +2457,70 @@ Files changed: `01-Extended DLLs/KxBase/dllmain.c`,
 `_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
 
 by badrelmers
+
+## 0039 (27-Dec-2026): 2403 round root-caused — the delay-load path bypasses kxbase; the delay import directory is now rewritten too
+
+The user rebuilt with the 0038 (2403) files and Chrome 110 x32 still failed
+with the same nine `GPU process launch failed: error_code=18` entries and
+the same `GPU process isn't usable. Goodbye.` int3 fatal. The 2403 vxl set
+finally resolved the whole mystery:
+
+- The **KxBase build marker (1.2.3.2403)** appeared in the browser vxl —
+  the right kxbase.DLL was loaded this time.
+- The JOB_LIST emulation and the per-launch attribute warnings fired
+  (25 bursts) — `Ext_UpdateProcThreadAttribute` (a *static* KERNEL32
+  import of chrome.dll, rewritten to kxbase) was called normally.
+- The **`Ext_CreateProcessAsUserW: entry` log never fired** — the
+  0038 entry logging made this decisive for the first time.
+- `chrome.dll`'s static import rewrite list in the vxl shows KERNEL32,
+  WS2_32, USERENV, Secur32, UIAutomationCore, WINHTTP, VERSION, DWrite —
+  **but no ADVAPI32 entry**.
+
+The last two facts together with Chromium 110's build configuration
+(`build/config/win/BUILD.gn`: `delayloads_not_for_child_dll` includes
+`advapi32.dll`; the sandbox's `CreateProcessAsUserW` binds through the
+advapi32.lib forwarder) give the full mechanism: chrome.dll **delay-
+loads ADVAPI32.dll**, and the linker bound `CreateProcessAsUserW` to
+that ADVAPI32 entry. At the first call, MSVC's `__delayLoadHelper2`
+does `LoadLibrary("ADVAPI32.dll")` using the name string in the **delay
+import descriptor** — a *separate* PE data directory
+(`IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT`) which VxKex never rewrote. The
+call therefore resolved to the *real* advapi32 → kernel32 chain and
+never reached `kxbase!Ext_CreateProcessAsUserW`. That is why every
+sandboxed child (GPU nine times) failed with error 18 while the
+static-import interpositions in the very same IAT worked, and why the
+0037/0038 logs from `Ext_CreateProcessAsUserW` were never emitted.
+
+**Fix (0039):**
+
+`KexDll/dllrewrt.c` — `KexRewriteImageImportDirectory` now walks the
+delay import directory after the static import descriptors and rewrites
+each `IMAGE_DELAYLOAD_DESCRIPTOR`'s DLL name through the same
+`KexpRewriteImportTableDllNameInPlace` (handles both RVA-based
+descriptors, `Attributes.RvaBased`, and the legacy virtual-address
+layout). `ADVAPI32.dll` delay entries become `kxadvapi`, whose
+`CreateProcessAsUserW` export is the 0034 kxbase interposition — so
+the delay-load helper now resolves into kxbase and the GPU launch
+attempts finally reach `Ext_CreateProcessAsUserW` (entry log, failure
+log with the exact win32 error, and the 0037 plain-STARTUPINFO retry).
+Each rewritten delay import is logged
+(`Rewrote delay-load DLL import: ...`) so the next vxl confirms the
+fix took effect.
+
+One caveat for the next round: kxadvapi is a small DLL — if
+`ADVAPI32.dll` is rewritten to `kxadvapi` for *delay* loads, ALL of
+chrome.dll's delay-imported advapi32 functions (the registry APIs etc.)
+must resolve there too; kxadvapi forwards the registry API family, and
+anything missing from it would surface as a delay-load failure. If the
+next vxl shows a delay-load failure, the fallback is to add a rewrite
+entry mapping delay-loaded ADVAPI32 to kxbase instead (kxbase forwards
+the whole kernel32 surface) — same code path, one table line.
+
+Version bumped to **1.2.3.2404** (vautogen.h + vautogen.ini).
+
+Files changed: `KexDll/dllrewrt.c`,
+`00-Common Headers/vautogen.h`,
+`01-Development Utilities/vautogen/vautogen.ini`,
+`_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
+
+by badrelmers
