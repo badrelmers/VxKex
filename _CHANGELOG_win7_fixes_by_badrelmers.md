@@ -2206,3 +2206,60 @@ comment), `01-Extended DLLs/KxBase/kxbase.def`,
 of `__badrelmers/README-REGRESSIONS.md`.
 
 by badrelmers
+
+## 0035 (26-Dec-2026): the 0034 build failure — the MAXIMUM_PROC_THREAD_ATTRIBUTE_JOBS I invented for joblist.c
+
+The CI (VC10 + Windows 7.1A SDK, Debug|x64) rejected the new
+`01-Extended DLLs/KxBase/joblist.c` with three errors at its lines
+55-58:
+
+```
+joblist.c(57): error C2065: 'MAXIMUM_PROC_THREAD_ATTRIBUTE_JOBS' : undeclared identifier
+joblist.c(57): error C2057: expected constant expression
+joblist.c(58): error C2229: struct '_KEXJOB_ATTRIBUTE_ENTRY' has an illegal zero-sized array
+```
+
+The cause is exactly what it looks like, and it is entirely my fault:
+in 0034 I sized the shadow-entry array with
+`MAXIMUM_PROC_THREAD_ATTRIBUTE_JOBS` and "safeguarded" it with
+`#ifndef MAXIMUM_PROC_THREAD_ATTRIBUTE_JOBS / #define ... 16`.
+Two mistakes stacked:
+
+1. That macro **does not exist in any public SDK**. It is not in the
+   Win7.1A headers (the JOB_LIST attribute itself postdates them), and
+   it is not in the Windows 10 SDK 10.0.10240.0 `WinBase.h` either, nor
+   in Wine's or ReactOS's `winbase.h`. Only the attribute macro
+   `PROC_THREAD_ATTRIBUTE_JOB_LIST 0x0002000d` is public; the
+   entry-count limit is not (Wine's kernel32 tests show the only
+   documented rule for the attribute: `cbSize` must be a whole number
+   of `HANDLE`s, else `ERROR_BAD_LENGTH`).
+2. The `#ifndef` fallback sat **after** the struct that already used
+   the macro — so even on a toolchain where the macro is genuinely
+   absent (the CI's), the struct member parsed before any fallback
+   definition existed, and VC10 reported the identifier as undeclared,
+   the array bound as non-constant, and the member as a zero-sized
+   array. The guard could never have fired where it mattered.
+
+**Fix (0035):** joblist.c no longer borrows an SDK name at all. The
+shadow entry is sized by our own constant
+`#define KEXJOB_MAXIMUM_JOB_COUNT 16` — defined at the top of the file,
+before first use — used in all three places (the `KEXJOB_ATTRIBUTE_
+ENTRY.JobHandles` member, the `KexJobRegisterAttribute` clamp, and the
+`KexJobAssignJobsToCreatedProcess` stack array). The comment above it
+now states plainly that no usable SDK macro exists and 16 matches the
+Win10 attribute-list capacity, far beyond Chromium's one-job reality.
+A new audit script (`scripts/p35_audit.py`, delivered in the zip)
+greps the patch's sources for non-SDK identifiers used as array bounds
+or case labels — the whole class of this failure — and passes clean
+on all five touched files. No functional change versus 0034; the
+emulation logic is byte-identical, so the Chrome x32 GPU
+error_code=17 fix stands as shipped in 0034.
+
+Version bumped to **1.2.3.2400** (vautogen.h + vautogen.ini).
+
+Files changed: `01-Extended DLLs/KxBase/joblist.c`,
+`00-Common Headers/vautogen.h`,
+`01-Development Utilities/vautogen/vautogen.ini`,
+`_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
+
+by badrelmers

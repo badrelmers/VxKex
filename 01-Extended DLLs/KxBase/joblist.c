@@ -49,21 +49,27 @@
 // created (while it is still suspended, in the Chromium broker's case,
 // because SpawnTarget creates its children with CREATE_SUSPENDED).
 //
+// KEXJOB_MAXIMUM_JOB_COUNT is our own capacity for one shadow entry.
+// There is no usable SDK macro to build it from: Windows 7.1A/VC10
+// headers predate the attribute entirely, and the newer SDKs spell the
+// limit differently (MAXIMUM_PROC_THREAD_ATTRIBUTE_JOBS is not in the
+// 10.0.10240.0 SDK's WinBase.h either; Wine's tests show the only
+// documented cbSize rule is a whole number of HANDLEs). 16 matches the
+// Win10 attribute-list capacity and is 64 bytes of HANDLEs - far more
+// jobs than any real caller (Chromium's sandbox uses exactly one).
+//
 
 #define KEXJOB_ATTRIBUTE_TABLE_CAPACITY 32
+#define KEXJOB_MAXIMUM_JOB_COUNT 16
 
 typedef struct _KEXJOB_ATTRIBUTE_ENTRY {
 	PPROC_THREAD_ATTRIBUTE_LIST AttributeList;
-	HANDLE JobHandles[MAXIMUM_PROC_THREAD_ATTRIBUTE_JOBS];
+	HANDLE JobHandles[KEXJOB_MAXIMUM_JOB_COUNT];
 	ULONG JobHandleCount;
 } KEXJOB_ATTRIBUTE_ENTRY, *PKEXJOB_ATTRIBUTE_ENTRY;
 
 #ifndef PROC_THREAD_ATTRIBUTE_JOB_LIST
 #  define PROC_THREAD_ATTRIBUTE_JOB_LIST 0x0002000d
-#endif
-
-#ifndef MAXIMUM_PROC_THREAD_ATTRIBUTE_JOBS
-#  define MAXIMUM_PROC_THREAD_ATTRIBUTE_JOBS 16
 #endif
 
 STATIC CRITICAL_SECTION KexJobLock;
@@ -114,13 +120,13 @@ VOID KexJobRegisterAttribute(
 		return;
 	}
 
-	if (JobHandleCount > MAXIMUM_PROC_THREAD_ATTRIBUTE_JOBS) {
+	if (JobHandleCount > KEXJOB_MAXIMUM_JOB_COUNT) {
 		//
 		// More jobs than a Win10 JOB_LIST would accept anyway. Keep the
 		// first ones; Chromium sandbox policies use exactly one job.
 		//
 
-		JobHandleCount = MAXIMUM_PROC_THREAD_ATTRIBUTE_JOBS;
+		JobHandleCount = KEXJOB_MAXIMUM_JOB_COUNT;
 	}
 
 	EnterCriticalSection(&KexJobLock);
@@ -276,7 +282,7 @@ VOID KexJobAssignJobsToCreatedProcess(
 	IN	PPROC_THREAD_ATTRIBUTE_LIST	AttributeList,
 	IN	HANDLE					ProcessHandle)
 {
-	HANDLE Jobs[MAXIMUM_PROC_THREAD_ATTRIBUTE_JOBS];
+	HANDLE Jobs[KEXJOB_MAXIMUM_JOB_COUNT];
 	ULONG JobCount;
 	ULONG Index;
 
