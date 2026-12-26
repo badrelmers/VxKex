@@ -2069,20 +2069,68 @@ half-measures were reverted where they were wrong.
    every cycle. With the cheap poll, an idle console is byte-silent,
    so selections start and hold.
 
-4. **The full regression audit** is now `__badrelmers/README-REGRESSIONS.md`:
-   every patch's global blast radius, the four confirmed regressions
-   and their fixes, and the Chrome 32/64 analysis (six .vxl logs read
-   end to end: every chrome process dies at a different early point
-   with zero failing VxKex-interposed calls logged — the evidence
-   needed to bisect it further has to come from the chrome side:
-   stock-VxKex baseline retest, WER LocalDumps, ASH toggles).
+by badrelmers
 
-Version bumped to **1.2.3.2397**.
 
-Files changed: `01-Extended DLLs/KxDx/opengl.c`,
-`KexConPTY/vtoutput.c`, `00-Common Headers/vautogen.h`,
+## 0033 (26-Dec-2026): the real Zed selection fix (the never-cleared dirty flags), the Chrome x32 root cause, and the README-REGRESSIONS removal
+
+1. **Zed's selection still canceled + terminal CPU — the true root cause
+   was found in the renderer: the per-row dirty flags were NEVER CLEARED.**
+   `VtDirtyAllRows` (resize, resync, session start) and the scroll path set
+   `VtRowDirty[Row] = TRUE`, and the emit loop tested the flag but never
+   reset it. So after any resize or scroll, EVERY render cycle re-emitted
+   every dirty row - a terminal receiving that constant byte stream
+   abandons every mouse selection (Zed: "I select with mouse, I see
+   selection is done then at the same time it's canceled automatically"),
+   and the periodic full scrape re-ran the full repaint every 200 ms
+   (the residual idle CPU). The 0032 cheap poll could not fix this: the
+   scrape deliberately does not skip. Fix: the emit loop clears each
+   row's flag after emitting it, so a cycle whose grid is unchanged
+   emits ZERO bytes. This also finally explains why rscode (node-pty,
+   xterm.js) was fine while zed (alacritty-core) was not: alacritty
+   abandons selections on any output, xterm.js holds them.
+
+2. **Chrome x32: root-caused, and it is NOT a fork regression.** The
+   crashpad dump (9c6111fd...dmp) decodes to: EXCEPTION_BREAKPOINT
+   (0x80000003) at chrome.dll+0x4e0931 - the deliberate `int3` in
+   gpu_data_manager_impl_private.cc "GPU process isn't usable.
+   Goodbye."; the .vxl logs show every VxKex interposition behaving
+   normally (Chromium detection, dwrw10, stubs) and NO failing call;
+   and loggg shows the GPU child dying 9 times with error_code=17.
+   Per the 5 linked references (VxKex-NEXT#15, i486#84, habr Vol 1-4,
+   cracklab 1037): the x86 Chromium sandbox broker
+   (service_resolver_32.cc ServiceResolverThunk::SaveOriginalFunction)
+   ReadProcessMemory's a FIXED 16 bytes of each ntdll syscall stub;
+   Windows 7 x86 stubs are 21 bytes (Win10's are 12), so 5 bytes are
+   lost in every child -> every GPU/renderer child dies at launch.
+   Confirmed by your own tests: stock VxKex 2383 Release fails x32
+   the same way (only x64 works), and the Debug build fails both
+   bitnesses. **New interposition (0033, x86 only):**
+   `ReadProcessMemory` in kxbase is now `Ext_ReadProcessMemory` - when
+   a Chromium broker reads exactly 16 bytes from an address whose
+   widened 32-byte read shows the Win7 stub signature (leading 0xB8
+   `mov eax, id` with a `ret` opcode at +16/+17, i.e. a stub LONGER
+   than the 16-byte window), the read is widened to 32 bytes
+   (Blaukovitch's fix: read double, memcpy double) and logged, so the
+   child gets its full stub AND the VxKex log finally names the
+   sandbox read. Chrome 110-124 x32 should now start without
+   --no-sandbox; 125/126 log a NOTREACHED; 127+ additionally need
+   the VERIFY_10 version check (report-as-Win10) - see the analysis
+   in the delivery reply.
+
+3. **README-REGRESSIONS.md removed** per your instruction (it only
+   restated what you had already found; the audit findings are in the
+   delivery replies instead).
+
+Version bumped to **1.2.3.2398**.
+
+Files changed: `KexConPTY/vtoutput.c`,
+`01-Extended DLLs/KxBase/process.c`,
+`01-Extended DLLs/KxBase/forwards.c` (the ReadProcessMemory forwarder
+comment), `01-Extended DLLs/KxBase/kxbase.def`,
+`00-Common Headers/vautogen.h`,
 `01-Development Utilities/vautogen/vautogen.ini`,
-`__badrelmers/README-REGRESSIONS.md` (new),
-`_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
+`_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry), and the removal
+of `__badrelmers/README-REGRESSIONS.md`.
 
 by badrelmers

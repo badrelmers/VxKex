@@ -983,7 +983,7 @@
 //#pragma comment(linker, "/EXPORT:ReadFile=kernel32.ReadFile")
 #pragma comment(linker, "/EXPORT:ReadFileEx=kernel32.ReadFileEx")
 #pragma comment(linker, "/EXPORT:ReadFileScatter=kernel32.ReadFileScatter")
-#pragma comment(linker, "/EXPORT:ReadProcessMemory=kernel32.ReadProcessMemory")
+// 0033: interposed in process.c (Ext_ReadProcessMemory) - see kxbase.def
 #pragma comment(linker, "/EXPORT:ReadThreadProfilingData=kernel32.ReadThreadProfilingData")
 #pragma comment(linker, "/EXPORT:RegCloseKey=kernel32.RegCloseKey")
 #pragma comment(linker, "/EXPORT:RegCreateKeyExA=kernel32.RegCreateKeyExA")

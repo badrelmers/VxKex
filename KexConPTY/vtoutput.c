@@ -144,6 +144,19 @@
 //                                       console - Zed's selection could
 //                                       not reach past the first 6-8
 //                                       lines, one window-origin's worth.
+//     badrelmers              26-Dec-2026  0033: the dirty flags are now
+//                                       cleared when the row they cover
+//                                       is emitted (they were never
+//                                       cleared before - a console which
+//                                       had been resized, resynced or
+//                                       scrolled retransmitted every
+//                                       dirty row on EVERY render cycle,
+//                                       which kept the terminal's
+//                                       selection permanently canceled
+//                                       and burned CPU; the 0032 cheap
+//                                       poll could not help because the
+//                                       periodic full scrape re-ran the
+//                                       emit loop).
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -1220,8 +1233,9 @@ STATIC VOID VtRenderCycle(
 		if (VtRowDirty[Row] || !VtRowsEqual(CurRow, PrevRow) ||
 			(GridChanged && Row == CursorRow)) {
 
-                        VtEmitRow(Row);
-                }
+			VtEmitRow(Row);
+			VtRowDirty[Row] = FALSE;
+		}
         }
 
         //
@@ -1229,9 +1243,27 @@ STATIC VOID VtRenderCycle(
         // cheaper than 25 empty rows.
         //
 
-        if (AllBlank && HadContent) {
-                VtOutRaw((CONST BYTE *) "\x1b[2J\x1b[H", 7);
-        }
+                if (AllBlank && HadContent) {
+                        VtOutRaw((CONST BYTE *) "\x1b[2J\x1b[H", 7);
+                }
+
+                //
+                // 0033: every dirty flag has been consumed by the emit
+                // loop above (each emitted row clears its own flag).
+                // Before this, the flags set by VtDirtyAllRows and the
+                // scroll path were never cleared: VtPrev was updated to
+                // match VtCur, so the row comparison stopped firing, but
+                // the DIRTY flags kept every row they covered emitting on
+                // EVERY render cycle - a terminal which had been resized
+                // or scrolled retransmitted its full screen every cycle
+                // until the session ended. That constant repaint was the
+                // rest of the idle byte stream which canceled Zed's
+                // selections (a selection which starts between two
+                // repaints is abandoned on the next one), and a good part
+                // of the idle CPU. With the flags cleared, a cycle whose
+                // grid did not change emits nothing, and the flags only
+                // mark rows which genuinely need a repaint.
+                //
 
         //
         // Position the terminal cursor where the console cursor is.
@@ -1525,6 +1557,23 @@ DWORD WINAPI ConPtyOutputThread(
                 // This is the same shape as winpty's scraper, which
                 // on every 25 ms poll reads only the dirty line
                 // range rather than the whole buffer.
+                //
+                // 0033: the periodic full scrape is now a full READ,
+                // not a full REPAINT. Since the read still happens
+                // every VT_FULL_SCRAPE_MAX_CYCLES, the cheap poll's
+                // byte-silence guarantee was only holding between
+                // scrapes; the scrape itself re-read the grid, and
+                // the rows which had a dirty flag left over (see the
+                // 0033 note in VtRenderCycle - the flags were never
+                // cleared) re-emitted on every one of them. The
+                // scrape now runs the same comparison as any other
+                // cycle: rows whose contents are unchanged emit
+                // nothing (the dirty flags are all clear by then
+                // too), and output which writes cells in place
+                // without moving the cursor (spinners) is still
+                // picked up by the read. The 25 ms wakeups between
+                // scrapes cost one GetConsoleScreenBufferInfo each -
+                // not measurable against an idle machine.
                 //
 
                 SkipRender = (VtPollStateValid &&

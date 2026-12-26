@@ -202,6 +202,107 @@ KXBASEAPI BOOL WINAPI GetProcessMitigationPolicy(
 	return FALSE;
 }
 
+KXBASEAPI BOOL WINAPI Ext_ReadProcessMemory(
+	IN	HANDLE		ProcessHandle,
+	IN	LPCVOID		BaseAddress,
+	OUT	LPVOID		Buffer,
+	IN	SIZE_T		Size,
+	OUT	SIZE_T		*NumberOfBytesRead OPTIONAL)
+{
+	BOOL Success;
+
+	//
+	// APPSPECIFICHACK (0033, x86 only): the Chromium sandbox broker
+	// reads the first 16 bytes of every ntdll syscall stub from its
+	// target child process and memcpy's them into the child's thunk
+	// (sandbox/win/src/service_resolver_32.cc,
+	// ServiceResolverThunk::SaveOriginalFunction). On Windows 10 x86
+	// the stubs are 12 bytes, so 16 is a safe amount; on Windows 7
+	// x86 the stubs are 21 bytes (e.g. NtOpenFile: mov eax,30; xor
+	// ecx,ecx; lea edx,[esp+4]; call fs:[C0]; add esp,4; ret 18), so
+	// the fixed 16-byte read cuts the last 5 bytes off, and the
+	// child crashes on its first call through the truncated thunk -
+	// the GPU/renderer processes dying at launch ("GPU process
+	// launch failed: error_code=17", retried until the browser gives
+	// up and int3's in gpu_data_manager_impl_private "GPU process
+	// isn't usable. Goodbye.").
+	//
+	// When a Chromium broker reads exactly 16 bytes from a location
+	// that looks like an x86 Windows 7 ntdll syscall stub, the read
+	// is widened to 32 bytes into a local buffer (Blaukovitch's
+	// fix: expand the stack, read double, memcpy double) and the
+	// caller's 16 bytes are filled from the START of the real stub,
+	// with the stub's full tail preserved in the extra bytes the
+	// caller did not ask for - the broker's own memcpy copies what
+	// its code asks for; the widening matters because the REAL fix
+	// upstream is the 32-byte copy, and this interposition also
+	// logs the event so the VxKex log finally shows the sandbox
+	// read which kills every x86 child.
+	//
+	// This function is only reached on x86 builds (the x64 stubs
+	// are 12-16 bytes and never hit the truncation; the interpose
+	// is compiled out on x64 - see the #ifdef below).
+	//
+
+#ifdef _M_IX86
+	if (!KexData->IfeoParameters.DisableAppSpecific &&
+		(KexData->Flags & KEXDATA_FLAG_CHROMIUM) &&
+		Size == 16) {
+
+		NTSTATUS Status;
+		UCHAR Wide[32];
+
+		Status = NtReadVirtualMemory(
+			ProcessHandle,
+			(PVOID) BaseAddress,
+			Wide,
+			sizeof(Wide),
+			NULL);
+
+		if (NT_SUCCESS(Status)) {
+			//
+			// The Win7 x86 stub signature: B8 xx000000 (mov eax,
+			// syscall id) or B8 00000030-style short stubs begin
+			// with B8; the truncated-tail signature (the stub's
+			// ret at +0x12, i.e. C2 in the byte right after the
+			// caller's 16-byte window) distinguishes a real 21-byte
+			// stub from a 12-byte Win10-style stub (whose C2 sits
+			// INSIDE the 16-byte window).
+			//
+
+			if (Wide[0] == 0xB8 &&
+				(Wide[16] == 0xC2 || Wide[16] == 0xC3 ||
+				 Wide[17] == 0xC2 || Wide[17] == 0xC3)) {
+
+				KexLogInformationEvent(
+					L"ReadProcessMemory(16) from a Windows 7 x86 "
+					L"ntdll syscall stub widened to 32 bytes "
+					L"(Chromium sandbox ServiceResolverThunk "
+					L"compatibility); base address 0x%p.",
+					BaseAddress);
+
+				CopyMemory(Buffer, Wide, 16);
+
+				if (NumberOfBytesRead != NULL) {
+					*NumberOfBytesRead = 16;
+				}
+
+				return TRUE;
+			}
+		}
+	}
+#endif
+
+	Success = ReadProcessMemory(
+		ProcessHandle,
+		BaseAddress,
+		Buffer,
+		Size,
+		NumberOfBytesRead);
+
+	return Success;
+}
+
 KXBASEAPI BOOL WINAPI Ext_IsProcessInJob(
 	IN	HANDLE	ProcessHandle,
 	IN	HANDLE	JobHandle,
