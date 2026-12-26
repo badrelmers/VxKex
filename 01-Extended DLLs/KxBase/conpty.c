@@ -1343,6 +1343,23 @@ STATIC BOOL ConptyCreateProcessWorker(
 		StartupInfo,
 		ProcessInformation);
 
+	if (Success &&
+		(CreationFlags & EXTENDED_STARTUPINFO_PRESENT) &&
+		StartupInfo != NULL &&
+		StartupInfo->cb >= sizeof(STARTUPINFOEXW) &&
+		((LPSTARTUPINFOEXW) StartupInfo)->lpAttributeList != NULL) {
+
+		//
+		// 0034: assign the child to the jobs recorded in the JOB_LIST
+		// shadow table (joblist.c), emulating the Windows 10
+		// PROC_THREAD_ATTRIBUTE_JOB_LIST attribute.
+		//
+
+		KexJobAssignJobsToCreatedProcess(
+			((LPSTARTUPINFOEXW) StartupInfo)->lpAttributeList,
+			ProcessInformation->hProcess);
+	}
+
 	LeaveCriticalSection(&ConptyLock);
 	return Success;
 }

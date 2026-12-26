@@ -244,6 +244,7 @@
     <ClCompile Include="misc.c" />
     <ClCompile Include="module.c" />
     <ClCompile Include="process.c" />
+    <ClCompile Include="joblist.c" />
     <ClCompile Include="pssapi.c" />
     <ClCompile Include="security.c" />
     <ClCompile Include="stubs.c" />

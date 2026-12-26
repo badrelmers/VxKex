@@ -195,7 +195,7 @@
 #pragma comment(linker, "/EXPORT:CreatePipe=kernel32.CreatePipe")
 #pragma comment(linker, "/EXPORT:CreatePrivateNamespaceA=kernel32.CreatePrivateNamespaceA")
 #pragma comment(linker, "/EXPORT:CreatePrivateNamespaceW=kernel32.CreatePrivateNamespaceW")
-#pragma comment(linker, "/EXPORT:CreateProcessAsUserW=kernel32.CreateProcessAsUserW")
+// 0034: interposed in joblist.c (Ext_CreateProcessAsUserW) - see kxbase.def
 #pragma comment(linker, "/EXPORT:CreateProcessInternalA=kernel32.CreateProcessInternalA")
 #pragma comment(linker, "/EXPORT:CreateProcessInternalW=kernel32.CreateProcessInternalW")
 #pragma comment(linker, "/EXPORT:CreateRemoteThread=kernel32.CreateRemoteThread")

@@ -111,6 +111,7 @@ EXPORTS
         UpdateProcThreadAttribute                       = Ext_UpdateProcThreadAttribute
         CreateProcessA                                                  = Ext_CreateProcessA
         CreateProcessW                                                  = Ext_CreateProcessW
+        CreateProcessAsUserW                                   = Ext_CreateProcessAsUserW
         IsProcessCritical
         SetProcessValidCallTargets
 

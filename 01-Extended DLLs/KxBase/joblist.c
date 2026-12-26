@@ -1,0 +1,383 @@
+///////////////////////////////////////////////////////////////////////////////
+//
+// Module Name:
+//
+//     joblist.c
+//
+// Abstract:
+//
+//     Shadow emulation of the PROC_THREAD_ATTRIBUTE_JOB_LIST startup
+//     attribute, which Windows 10+ kernel32 honors but Windows 7 rejects
+//     inside UpdateProcThreadAttribute.
+//
+//     Chromium's sandbox broker (BrokerServicesBase::SpawnTarget ->
+//     StartupInformationHelper::BuildStartupInformation) attaches the
+//     child to the sandbox job object with the JOB_LIST attribute. On
+//     Windows 7 UpdateProcThreadAttribute fails for that attribute,
+//     BuildStartupInformation returns false, and SpawnTarget fails with
+//     SBOX_ERROR_PROC_THREAD_ATTRIBUTES (17) - the browser then reports
+//     "GPU process launch failed: error_code=17" nine times and finally
+//     int3's in gpu_data_manager_impl_private ("GPU process isn't
+//     usable. Goodbye."). The child is never created, so nothing the
+//     child does (including the 0033 ReadProcessMemory interposition)
+//     ever gets a chance to run.
+//
+//     Like the ConPTY shadow attribute table (conpty.c), we record the
+//     (attribute list -> job handles) association when the attribute is
+//     set, report success to the caller, and perform the equivalent
+//     Win7-compatible work (AssignProcessToJobObject) when the process
+//     is actually created - from Ext_CreateProcessA/W (conpty.c) and
+//     Ext_CreateProcessAsUserW (this file), the two creation entry
+//     points a Chromium broker goes through.
+//
+// Author:
+//
+//     vxiiduu              26-Dec-2026  Initial creation.
+//
+///////////////////////////////////////////////////////////////////////////////
+
+#include "buildcfg.h"
+#include "kxbasep.h"
+
+#pragma region Shadow job attribute table
+
+//
+// The shadow job table. On Windows 10 the JOB_LIST attribute makes
+// CreateProcess put the child into the listed job objects at creation
+// time. On Windows 7 the attribute does not exist, so we remember the
+// job handles here and assign them ourselves right after the child is
+// created (while it is still suspended, in the Chromium broker's case,
+// because SpawnTarget creates its children with CREATE_SUSPENDED).
+//
+
+#define KEXJOB_ATTRIBUTE_TABLE_CAPACITY 32
+
+typedef struct _KEXJOB_ATTRIBUTE_ENTRY {
+	PPROC_THREAD_ATTRIBUTE_LIST AttributeList;
+	HANDLE JobHandles[MAXIMUM_PROC_THREAD_ATTRIBUTE_JOBS];
+	ULONG JobHandleCount;
+} KEXJOB_ATTRIBUTE_ENTRY, *PKEXJOB_ATTRIBUTE_ENTRY;
+
+#ifndef PROC_THREAD_ATTRIBUTE_JOB_LIST
+#  define PROC_THREAD_ATTRIBUTE_JOB_LIST 0x0002000d
+#endif
+
+#ifndef MAXIMUM_PROC_THREAD_ATTRIBUTE_JOBS
+#  define MAXIMUM_PROC_THREAD_ATTRIBUTE_JOBS 16
+#endif
+
+STATIC CRITICAL_SECTION KexJobLock;
+STATIC KEXJOB_ATTRIBUTE_ENTRY KexJobAttributeTable[KEXJOB_ATTRIBUTE_TABLE_CAPACITY];
+
+//
+// Close the duplicated handles of an entry and reset it.
+// The caller must hold KexJobLock.
+//
+
+STATIC VOID KexJobCloseEntryHandles(
+	IN OUT	PKEXJOB_ATTRIBUTE_ENTRY	Entry);
+
+//
+// Called from DllMain at DLL_PROCESS_ATTACH time.
+//
+
+VOID KexJobInitialize(
+	VOID)
+{
+	InitializeCriticalSection(&KexJobLock);
+	RtlZeroMemory(
+		KexJobAttributeTable,
+		sizeof(KexJobAttributeTable));
+}
+
+//
+// Record the job handles an UpdateProcThreadAttribute(JOB_LIST) call
+// wanted to attach to the attribute list. The handles are duplicated so
+// that the caller closing its handles does not invalidate the entry.
+// (DuplicateHandle of a job object handle requires the same access
+// rights; if duplication fails for a handle, it is skipped and the
+// count reflects only the handles that were duplicated.)
+//
+
+VOID KexJobRegisterAttribute(
+	IN	PPROC_THREAD_ATTRIBUTE_LIST	AttributeList,
+	IN	CONST HANDLE				*JobHandles,
+	IN	SIZE_T						JobHandleCount)
+{
+	ULONG Index;
+	ULONG ReplaceIndex;
+	ULONG StoredCount;
+
+	ASSERT (AttributeList != NULL);
+
+	if (AttributeList == NULL || JobHandles == NULL) {
+		return;
+	}
+
+	if (JobHandleCount > MAXIMUM_PROC_THREAD_ATTRIBUTE_JOBS) {
+		//
+		// More jobs than a Win10 JOB_LIST would accept anyway. Keep the
+		// first ones; Chromium sandbox policies use exactly one job.
+		//
+
+		JobHandleCount = MAXIMUM_PROC_THREAD_ATTRIBUTE_JOBS;
+	}
+
+	EnterCriticalSection(&KexJobLock);
+
+	//
+	// Find an existing entry for this attribute list, or a free slot.
+	//
+
+	ReplaceIndex = KEXJOB_ATTRIBUTE_TABLE_CAPACITY;
+
+	for (Index = 0; Index < KEXJOB_ATTRIBUTE_TABLE_CAPACITY; ++Index) {
+		if (KexJobAttributeTable[Index].AttributeList == AttributeList) {
+			//
+			// The caller overwrote the attribute value - drop the old
+			// duplicated handles before refilling the entry.
+			//
+
+			KexJobCloseEntryHandles(&KexJobAttributeTable[Index]);
+			ReplaceIndex = Index;
+			break;
+		}
+
+		if (ReplaceIndex == KEXJOB_ATTRIBUTE_TABLE_CAPACITY &&
+			KexJobAttributeTable[Index].AttributeList == NULL) {
+			ReplaceIndex = Index;
+		}
+	}
+
+	if (ReplaceIndex == KEXJOB_ATTRIBUTE_TABLE_CAPACITY) {
+		//
+		// Table full: recycle the first entry. This is not expected -
+		// the ConPTY table has the same capacity and the same recycle
+		// policy, and 32 concurrent in-flight attribute lists is far
+		// beyond what a process creates at once.
+		//
+
+		ReplaceIndex = 0;
+		KexJobCloseEntryHandles(&KexJobAttributeTable[0]);
+	}
+
+	StoredCount = 0;
+
+	{
+		ULONG JobIndex;
+
+		for (JobIndex = 0; JobIndex < JobHandleCount; ++JobIndex) {
+			HANDLE DuplicatedHandle;
+
+			if (DuplicateHandle(
+				NtCurrentProcess(),
+				JobHandles[JobIndex],
+				NtCurrentProcess(),
+				&DuplicatedHandle,
+				0,
+				FALSE,
+				DUPLICATE_SAME_ACCESS)) {
+
+				KexJobAttributeTable[ReplaceIndex].JobHandles[StoredCount] = DuplicatedHandle;
+				StoredCount++;
+			}
+		}
+	}
+	KexJobAttributeTable[ReplaceIndex].AttributeList = AttributeList;
+	KexJobAttributeTable[ReplaceIndex].JobHandleCount = StoredCount;
+
+	LeaveCriticalSection(&KexJobLock);
+
+	KexLogDebugEvent(
+		L"UpdateProcThreadAttribute(JOB_LIST) emulated on Windows 7; "
+		L"%u job handle(s) recorded against attribute list %p "
+		L"(the jobs will be assigned when the process is created).",
+		StoredCount,
+		AttributeList);
+}
+
+//
+// Close the duplicated handles of an entry and reset it.
+// The caller must hold KexJobLock.
+//
+
+STATIC VOID KexJobCloseEntryHandles(
+	IN OUT	PKEXJOB_ATTRIBUTE_ENTRY	Entry)
+{
+	ULONG Index;
+
+	for (Index = 0; Index < Entry->JobHandleCount; ++Index) {
+		if (Entry->JobHandles[Index] != NULL) {
+			NtClose(Entry->JobHandles[Index]);
+		}
+	}
+
+	Entry->AttributeList = NULL;
+	Entry->JobHandleCount = 0;
+}
+
+//
+// Look up the job handles recorded for an attribute list.
+// Returns the number of handles copied into JobHandlesOut (0 if none).
+//
+
+ULONG KexJobLookupAttribute(
+	IN	PPROC_THREAD_ATTRIBUTE_LIST	AttributeList,
+	OUT	HANDLE				*JobHandlesOut,
+	IN	ULONG				JobHandlesOutCapacity)
+{
+	ULONG Index;
+	ULONG CopiedCount;
+
+	ASSERT (AttributeList != NULL);
+
+	CopiedCount = 0;
+
+	if (AttributeList == NULL || JobHandlesOut == NULL) {
+		return 0;
+	}
+
+	EnterCriticalSection(&KexJobLock);
+
+	for (Index = 0; Index < KEXJOB_ATTRIBUTE_TABLE_CAPACITY; ++Index) {
+		if (KexJobAttributeTable[Index].AttributeList == AttributeList) {
+			ULONG JobIndex;
+
+			for (JobIndex = 0;
+				 JobIndex < KexJobAttributeTable[Index].JobHandleCount &&
+				 CopiedCount < JobHandlesOutCapacity;
+				 ++JobIndex) {
+
+				JobHandlesOut[CopiedCount] = KexJobAttributeTable[Index].JobHandles[JobIndex];
+				CopiedCount++;
+			}
+
+			break;
+		}
+	}
+
+	LeaveCriticalSection(&KexJobLock);
+
+	return CopiedCount;
+}
+
+//
+// Assign a freshly created process to the job handles recorded for its
+// attribute list. Called after a successful CreateProcess-family call;
+// the process handle is valid. A failure to assign one job is logged
+// and not fatal (the child will simply run outside that job, the same
+// way a Win10 child runs when the broker's job is set to JOB_OBJECT_
+// LIMIT_SILENT_BREAKAWAY_OK), because the alternative - failing the
+// whole CreateProcess after the OS has already created the child -
+// leaks the child and loses the real error.
+//
+
+VOID KexJobAssignJobsToCreatedProcess(
+	IN	PPROC_THREAD_ATTRIBUTE_LIST	AttributeList,
+	IN	HANDLE					ProcessHandle)
+{
+	HANDLE Jobs[MAXIMUM_PROC_THREAD_ATTRIBUTE_JOBS];
+	ULONG JobCount;
+	ULONG Index;
+
+	ASSERT (ProcessHandle != NULL);
+
+	if (AttributeList == NULL || ProcessHandle == NULL) {
+		return;
+	}
+
+	JobCount = KexJobLookupAttribute(
+		AttributeList,
+		Jobs,
+		ARRAYSIZE(Jobs));
+
+	if (JobCount == 0) {
+		return;
+	}
+
+	for (Index = 0; Index < JobCount; ++Index) {
+		if (!AssignProcessToJobObject(Jobs[Index], ProcessHandle)) {
+			KexLogWarningEvent(
+				L"Failed to assign the created process to job handle %p "
+				L"recorded from PROC_THREAD_ATTRIBUTE_JOB_LIST.\r\n\r\n"
+				L"Win32 error: (%d) %s",
+				Jobs[Index],
+				GetLastError(),
+				Win32ErrorAsString(GetLastError()));
+		}
+	}
+
+	KexLogDebugEvent(
+		L"Assigned the created process %p to %u job(s) recorded "
+		L"from PROC_THREAD_ATTRIBUTE_JOB_LIST.",
+		ProcessHandle,
+		JobCount);
+}
+
+#pragma endregion
+
+#pragma region CreateProcessAsUserW interposition
+
+//
+// Chromium's sandbox broker creates its children with
+// CreateProcessAsUserW (sandbox/win/src/target_process.cc,
+// TargetProcess::Create), passing the same extended STARTUPINFOEX
+// (attribute list included) that Ext_UpdateProcThreadAttribute has
+// already seen. The JOB_LIST entries in that list were swallowed by the
+// shadow table on Win7, so the real CreateProcessAsUserW succeeds; the
+// job assignment this emulation owes the caller happens right here.
+//
+// The ConPTY console attachment dance does not apply to
+// CreateProcessAsUserW (the sandbox broker never passes a pseudoconsole
+// attribute), so this interposition is the simple pattern: forward the
+// call, then assign the recorded jobs.
+//
+
+KXBASEAPI BOOL WINAPI Ext_CreateProcessAsUserW(
+	IN		HANDLE				TokenHandle,
+	IN		PCWSTR				ApplicationName,
+	IN OUT	PWSTR				CommandLine,
+	IN		LPSECURITY_ATTRIBUTES		ProcessAttributes,
+	IN		LPSECURITY_ATTRIBUTES		ThreadAttributes,
+	IN		BOOL				InheritHandles,
+	IN		ULONG				CreationFlags,
+	IN		LPVOID				Environment,
+	IN		LPCWSTR				CurrentDirectory,
+	IN		LPSTARTUPINFOW		StartupInfo,
+	OUT	LPPROCESS_INFORMATION		ProcessInformation)
+{
+	BOOL Success;
+
+	Success = CreateProcessAsUserW(
+		TokenHandle,
+		ApplicationName,
+		CommandLine,
+		ProcessAttributes,
+		ThreadAttributes,
+		InheritHandles,
+		CreationFlags,
+		Environment,
+		CurrentDirectory,
+		StartupInfo,
+		ProcessInformation);
+
+	if (Success &&
+		(CreationFlags & EXTENDED_STARTUPINFO_PRESENT) &&
+		StartupInfo != NULL &&
+		StartupInfo->cb >= sizeof(STARTUPINFOEXW)) {
+
+		LPPROC_THREAD_ATTRIBUTE_LIST AttributeList;
+
+		AttributeList = ((LPSTARTUPINFOEXW) StartupInfo)->lpAttributeList;
+
+		if (AttributeList != NULL) {
+			KexJobAssignJobsToCreatedProcess(
+				AttributeList,
+				ProcessInformation->hProcess);
+		}
+	}
+
+	return Success;
+}
+
+#pragma endregion

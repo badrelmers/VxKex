@@ -204,6 +204,27 @@ VOID ConptyRegisterPseudoConsoleAttribute(
 	IN	HPCON						PseudoConsole);
 
 //
+// joblist.c
+//
+
+VOID KexJobInitialize(
+	VOID);
+
+VOID KexJobRegisterAttribute(
+	IN	PPROC_THREAD_ATTRIBUTE_LIST	AttributeList,
+	IN	CONST HANDLE				*JobHandles,
+	IN	SIZE_T						JobHandleCount);
+
+ULONG KexJobLookupAttribute(
+	IN	PPROC_THREAD_ATTRIBUTE_LIST	AttributeList,
+	OUT	HANDLE					*JobHandlesOut,
+	IN	ULONG					JobHandlesOutCapacity);
+
+VOID KexJobAssignJobsToCreatedProcess(
+	IN	PPROC_THREAD_ATTRIBUTE_LIST	AttributeList,
+	IN	HANDLE					ProcessHandle);
+
+//
 // dllpath.c
 //
 

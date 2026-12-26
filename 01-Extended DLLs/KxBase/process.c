@@ -379,6 +379,38 @@ TryAgain:
 		} else {
 			if (LastError == ERROR_NOT_SUPPORTED) {
 				switch (Attribute) {
+				case PROC_THREAD_ATTRIBUTE_JOB_LIST:
+					//
+					// 0034: the JOB_LIST attribute (0x0002000D) is a
+					// Windows 10 feature. On Windows 7 kernel32 rejects
+					// it with ERROR_NOT_SUPPORTED, which makes Chromium's
+					// sandbox broker (StartupInformationHelper::
+					// BuildStartupInformation) abort the whole child
+					// launch with SBOX_ERROR_PROC_THREAD_ATTRIBUTES -
+					// the "GPU process launch failed: error_code=17"
+					// spiral. Record the job handles in the shadow job
+					// table (joblist.c); Ext_CreateProcessA/W and
+					// Ext_CreateProcessAsUserW assign the created child
+					// to them via AssignProcessToJobObject, which is the
+					// Windows 7 equivalent of the attribute.
+					//
+
+					if (AttributeList != NULL && Value != NULL &&
+						Size >= sizeof(HANDLE) && (Size % sizeof(HANDLE)) == 0) {
+
+						KexJobRegisterAttribute(
+							AttributeList,
+							(CONST HANDLE *) Value,
+							Size / sizeof(HANDLE));
+
+						return TRUE;
+					}
+
+					KexLogDebugEvent(
+						L"PROC_THREAD_ATTRIBUTE_JOB_LIST specified with "
+						L"invalid parameters. Ignoring.");
+
+					return TRUE;
 				case PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE:
 					//
 					// If ConPTY support is enabled, record the pseudo console

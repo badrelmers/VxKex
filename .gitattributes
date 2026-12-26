@@ -1,0 +1,8 @@
+# 0034: vautogen.h is UTF-16; git must never run EOL conversion on it.
+# (autocrlf checkouts insert a stray CR into the 2-byte encoding and the
+# file reaches MSVC as garbage - the SafeAlloc.h(76) '??' build errors.)
+# Marking it binary also lets git apply binary patches with full index
+# lines, so chained binary patches apply cleanly.
+"00-Common Headers/vautogen.h" binary
+"01-Development Utilities/vautogen/vautogen.exe" binary
+"01-Development Utilities/vautogen/vautogen.pdb" binary

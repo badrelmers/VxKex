@@ -650,6 +650,78 @@ the instrumentation which the two remaining failures need.
 `00-Common Headers/vautogen.h` (version 2387), plus this changelog and the
 readme.
 
+## 0034 (26-Dec-2026): the Chrome x32 GPU `error_code=17` root cause - JOB_LIST emulation, and the vautogen.h/git fix
+
+**The evidence.** Your log32 round (Chrome 110 x32, VxKex Release, 0033 applied
+except `vautogen.h`) decoded to: the browser starts, the GPU child is launched
+nine times, each attempt dies with `GPU process launch failed: error_code=17`,
+then the browser int3's at `gpu_data_manager_impl_private.cc` ("GPU process
+isn't usable. Goodbye." - crashpad `EXCEPTION_BREAKPOINT` at
+`chrome.dll+0x4e0931`). The .vxl logs show the browser, the crashpad handler
+and the network service (all unsandboxed or `--service-sandbox-type=none`)
+logging normally, **zero** sandboxed children ever produced a log, and the
+0033 `ReadProcessMemory` interposition never fired.
+
+**The root cause.** `error_code=17` is not a Win32 error - it is
+`sandbox::ResultCode` `SBOX_ERROR_PROC_THREAD_ATTRIBUTES` (17 in
+`sandbox/win/src/sandbox_types.h`). The failing site is
+`BrokerServicesBase::SpawnTarget` (broker_services.cc:548): the broker's
+`StartupInformationHelper::BuildStartupInformation` calls
+`UpdateProcThreadAttribute(PROC_THREAD_ATTRIBUTE_JOB_LIST, ...)` - the
+attribute that attaches the child to the sandbox job object at creation
+(Windows 10+ only). Windows 7 kernel32 rejects attribute number 13
+(`0x0002000D`) with `ERROR_NOT_SUPPORTED`, `BuildStartupInformation`
+returns false, and every GPU/renderer launch dies **before the child is ever
+created** - which is exactly why no child vxl log exists and why the 0033
+ReadProcessMemory widening never triggered: the failure is upstream of the
+thunk patching. The 0033 analysis (the 16-byte stub read) is still the
+*next* blocker in line, behind this one.
+
+**The fix (0034).** The same shadow-attribute-table pattern the ConPTY code
+already uses (conpty.c): new `KxBase/joblist.c` records the job handles
+against the caller's attribute list when
+`Ext_UpdateProcThreadAttribute` sees the JOB_LIST attribute fail on Win7
+(handles duplicated, table keyed by attribute list, capacity 32), reports
+success to the caller, and the two creation entry points a Chromium broker
+uses - `Ext_CreateProcessAsUserW` (new; SpawnTarget creates children with
+`CreateProcessAsUserW`) and `Ext_CreateProcessW/A` (ConptyCreateProcessWorker)
+- assign the freshly created child to the recorded jobs with
+`AssignProcessToJobObject` (the Win7 equivalent of the attribute) while the
+child is still suspended. A failed assignment is logged as a warning and not
+fatal. `CreateProcessAsUserW` moved from a plain kernel32 forward
+(forwards.c) to `Ext_CreateProcessAsUserW` in the def file.
+
+**The vautogen.h / patch-apply problem - same root cause.** `vautogen.h` is
+UTF-16 LE. Git (autocrlf on your machine, or any text-classified path) can
+rewrite the checked-out bytes: a lone `0A` byte inside the 2-byte encoding
+gets an `0D` inserted before it, which shifts the whole stream and hands
+MSVC a corrupted file - the `SafeAlloc.h(76) error C2054 expected '(' to
+follow '??'` cascade (the UTF-16 file precedes SafeAlloc.h in the same
+preprocessing unit via `KexVer.h`, so the garbage bleeds into the next
+header's parse). It is also why `git apply` said "cannot apply binary patch
+... without full index line": with the path text-classified, git won't honor
+the binary delta + full index the patch was generated with, and the blob
+hashes on your side no longer match. **The fix is `.gitattributes` (new
+file, 0034):** `00-Common Headers/vautogen.h binary` plus the vautogen
+exe/pdb - git then never converts EOLs on them, `git diff --binary` emits
+full-index binary hunks, and `git apply` of my chained patches works on any
+clone. After adding `.gitattributes`, run
+`git checkout -- "00-Common Headers/vautogen.h"` once (or re-clone) so the
+file is restored byte-exact, then commit. No, `git apply --binary` alone
+does NOT fix it: it only permits binary hunks in the patch file; it does not
+stop git from mangling the file on checkout - only `.gitattributes` does.
+
+Version bumped to **1.2.3.2399**.
+
+Files changed: `01-Extended DLLs/KxBase/joblist.c` (new),
+`01-Extended DLLs/KxBase/process.c`, `01-Extended DLLs/KxBase/conpty.c`,
+`01-Extended DLLs/KxBase/kxbasep.h`, `01-Extended DLLs/KxBase/dllmain.c`,
+`01-Extended DLLs/KxBase/forwards.c`, `01-Extended DLLs/KxBase/kxbase.def`,
+`01-Extended DLLs/KxBase/kxbase.vcxproj`,
+`00-Common Headers/KxBase.h`, `00-Common Headers/vautogen.h`,
+`01-Development Utilities/vautogen/vautogen.ini`, `.gitattributes` (new),
+`_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
+
 by badrelmers
 
 ## Patch 0014 - core profile WGL contexts (NoteCraft) + CreateSwapChainForHwnd fallback (Zed)

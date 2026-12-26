@@ -79,6 +79,12 @@ BOOL WINAPI DllMain(
 		ConptyInitialize();
 
 		//
+		// Initialize the JOB_LIST shadow attribute table (0034).
+		//
+
+		KexJobInitialize();
+
+		//
 		// Enable console ANSI support by default.
 		// This matches newer versions of Win10 and Win11 which enable it by default.
 		// Some apps don't call SetConsoleMode and we get garbled output, even though
