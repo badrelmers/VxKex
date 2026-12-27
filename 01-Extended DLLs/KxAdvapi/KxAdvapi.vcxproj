@@ -236,6 +236,7 @@
     <ClInclude Include="kxadvapip.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="createproc.c" />
     <ClCompile Include="dllmain.c" />
     <ClCompile Include="forwards.c" />
     <ClCompile Include="regeval.c" />

@@ -128,7 +128,13 @@
 #pragma comment(linker, "/EXPORT:CreatePrivateObjectSecurityEx=advapi32.CreatePrivateObjectSecurityEx")
 #pragma comment(linker, "/EXPORT:CreatePrivateObjectSecurityWithMultipleInheritance=advapi32.CreatePrivateObjectSecurityWithMultipleInheritance")
 #pragma comment(linker, "/EXPORT:CreateProcessAsUserA=advapi32.CreateProcessAsUserA")
-#pragma comment(linker, "/EXPORT:CreateProcessAsUserW=advapi32.CreateProcessAsUserW")
+// 0040: CreateProcessAsUserW's forwarder was REPLACED with a real stub
+//        exported from createproc.c. GetProcAddress follows forwarder
+//        exports, so the 0039 delay-import rewrite still resolved
+//        CreateProcessAsUserW to the REAL advapi32/kernel32 function and
+//        the kxbase interposition was bypassed again; a real entry point
+//        here makes both delay-load thunks and GetProcAddress land in
+//        kxbase (see kxadvapi.def and createproc.c).
 #pragma comment(linker, "/EXPORT:CreateProcessWithLogonW=advapi32.CreateProcessWithLogonW")
 #pragma comment(linker, "/EXPORT:CreateProcessWithTokenW=advapi32.CreateProcessWithTokenW")
 #pragma comment(linker, "/EXPORT:CreateRestrictedToken=advapi32.CreateRestrictedToken")

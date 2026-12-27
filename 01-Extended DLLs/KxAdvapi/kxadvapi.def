@@ -1,5 +1,12 @@
 LIBRARY KxAdvapi
 EXPORTS
+	;; createproc.c
+	;; 0040: real entry point (not a forwarder) so that GetProcAddress and
+	;; delay-load thunks resolve into kxbase's interposition instead of the
+	;; real advapi32 function (the delay-load helper resolves forwarders
+	;; through to the real OS DLL).
+	CreateProcessAsUserW							= Ext_CreateProcessAsUserW
+
 	;; reggval.c
 	RegGetValueA								= Ext_RegGetValueA
 	RegGetValueW								= Ext_RegGetValueW

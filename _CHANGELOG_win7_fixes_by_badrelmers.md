@@ -2524,3 +2524,76 @@ Files changed: `KexDll/dllrewrt.c`,
 `_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
 
 by badrelmers
+
+## 0040 (27-Dec-2026): 2404 round root-caused — GetProcAddress follows the kxadvapi forwarder to the real OS; kxadvapi now exports a real CreateProcessAsUserW entry point
+
+The user rebuilt with the 0039 (2404) files and Chrome 110 x32 still failed
+with the same nine `GPU process launch failed: error_code=18` entries. The
+2404 vxl proved the 0039 delay-import rewrite itself worked exactly as
+designed:
+
+- The `KxBase build marker: VxKex 1.2.3.2404` line is present.
+- `Rewrote delay-load DLL import: ADVAPI32.dll` fires inside the
+  **chrome.dll** block (and for chrome_elf.dll, webio.dll, dwrw10.dll).
+- `kxadvapi.DLL was mapped` — the delay-load helper really does
+  LoadLibrary("kxadvapi") now, and it loads before chrome.dll is even
+  mapped (chrome_elf resolves a delay import first).
+- **But `Ext_CreateProcessAsUserW: entry` still never fires**, and the
+  real `advapi32.DLL` gets mapped into the process right after kxadvapi.
+
+The mechanism: `KxAdvapi/forwards.c` exported `CreateProcessAsUserW` as a
+**linker forwarder** (`/EXPORT:CreateProcessAsUserW=advapi32.CreateProcessAsUserW`).
+Forwarders work for static import binding (the loader resolves them while
+walking the import table), but the **delay-load helper resolves functions
+with GetProcAddress, and GetProcAddress follows forwarder exports through
+to the real target DLL** — LoadLibrary("advapi32.dll") + the real OS
+function address. So even after the 0039 rewrite made the delay-load
+LoadLibrary land on kxadvapi, the thunk itself ended up pointing at the
+*real* advapi32→kernel32 `CreateProcessAsUserW`, which is exactly what the
+vxl shows (real advapi32 mapped after kxadvapi; the interposition never
+entered; GPU launches still failed with error 18 nine times).
+
+**Fix (0040):**
+
+- New `01-Extended DLLs/KxAdvapi/createproc.c`: kxadvapi now exports a
+  **real function** `Ext_CreateProcessAsUserW` (kxadvapi.def), whose body
+  resolves kxbase's own `CreateProcessAsUserW` export (which IS
+  `Ext_CreateProcessAsUserW`, the 0034-0037 interposition: JOB_LIST shadow
+  attributes, extended STARTUPINFO handling, failure logging, plain-
+  STARTUPINFO retry, post-Create job assignment) via
+  `GetModuleHandle("kxbase.dll")` + `GetProcAddress`, caches it in a
+  static (thread-race safe through an Interlocked one-time resolve), and
+  tail-calls it. If kxbase is not present it falls back to the real
+  advapi32 function (the old forwarder behavior); if neither resolves it
+  fails with `ERROR_PROC_NOT_FOUND` so the failure is recognizable in a
+  log. Every call logs
+  `CreateProcessAsUserW (delay-load path) -> kxbase interposition` at
+  information level, so the next vxl directly confirms the path.
+- The forwarder line is removed from `KxAdvapi/forwards.c` (replaced by a
+  comment explaining why), because a def entry and a linker /EXPORT for
+  the same name would conflict at link time.
+- `KxAdvapi.vcxproj` + `.filters`: build `createproc.c`.
+
+With this, every path to `CreateProcessAsUserW` — static import,
+delay import, or raw GetProcAddress — lands in kxbase's interposition,
+and the sandbox broker's GPU launches will finally be served by the
+0034-0037 machinery (JOB_LIST emulation, attribute stripping, retry).
+
+Expected next-round vxl signature: `CreateProcessAsUserW (delay-load
+path) -> kxbase interposition` followed by
+`Ext_CreateProcessAsUserW: entry` (warning level) and either GPU
+processes starting, or the real win32 error + retry outcome logged for
+the first time.
+
+Version bumped to **1.2.3.2405** (vautogen.h + vautogen.ini).
+
+Files changed: `01-Extended DLLs/KxAdvapi/createproc.c` (new),
+`01-Extended DLLs/KxAdvapi/forwards.c`,
+`01-Extended DLLs/KxAdvapi/kxadvapi.def`,
+`01-Extended DLLs/KxAdvapi/KxAdvapi.vcxproj`,
+`01-Extended DLLs/KxAdvapi/KxAdvapi.vcxproj.filters`,
+`00-Common Headers/vautogen.h`,
+`01-Development Utilities/vautogen/vautogen.ini`,
+`_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
+
+by badrelmers
