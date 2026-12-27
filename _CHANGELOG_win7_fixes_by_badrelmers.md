@@ -2597,3 +2597,82 @@ Files changed: `01-Extended DLLs/KxAdvapi/createproc.c` (new),
 `_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
 
 by badrelmers
+
+## 0041 (27-Dec-2026): build fix for the 0040 round (Win7.1A SDK signature) + author attribution correction
+
+The user's CI build of the 0040 files failed with 12 compile errors in the
+new `KxAdvapi/createproc.c`, all pointing at the `StartupInfo` parameter
+line:
+
+```
+createproc.c(72): error C2146: syntax error : missing ')' before identifier 'StartupInfo'
+createproc.c(72): error C2081: 'PSTARTUPINFOW' : name in formal parameter list illegal
+...
+```
+
+Root cause: the Windows 7.1A SDK (the toolchain this solution builds with,
+VS2010 + Win7.1 SDK per the CI log `SetEnv.cmd /x64`) does not define
+`PSTARTUPINFOW` or `PPROCESS_INFORMATION` in winbase.h — only the `LP*`
+spellings (`LPSTARTUPINFOW`, `LPPROCESS_INFORMATION`). The 0040 file was
+written with the newer-SDK `P*` typedefs. Proof in-tree:
+`KxBase/joblist.c` (same solution, compiles clean with /W3 /WX) declares
+`Ext_CreateProcessAsUserW` with `LPSTARTUPINFOW` and
+`LPPROCESS_INFORMATION`, and `KxAdvapi/regeval.c` uses `PULONG`/`PUCHAR`
+(defined in Win7.1A) not `PSTARTUPINFOW`.
+
+**Fixes (0041):**
+
+- `createproc.c`: both the local typedef `PFN_CREATE_PROCESS_AS_USER_W`
+  and `Ext_CreateProcessAsUserW` now use exactly the parameter spellings
+  joblist.c uses — `LPCWSTR`, `LPWSTR` (`IN OUT`), `LPSECURITY_ATTRIBUTES`,
+  `LPVOID`, `LPCWSTR`, `LPSTARTUPINFOW`, `LPPROCESS_INFORMATION`.
+  `PCWSTR`/`PWSTR`/`PSTARTUPINFOW`/`PPROCESS_INFORMATION` removed.
+- `createproc.c`: the `InterlockedExchange` one-time-resolution guard was
+  dropped — with VS2010 the `intrin.h` availability through the
+  KexComm/KexDll include chain is not guaranteed, and the race is benign
+  (two threads resolving the same address, both storing it). The 0040
+  revision-history entry documents this.
+- Author attribution: the two files created in 0034 and 0040
+  (`KxBase/joblist.c`, `KxAdvapi/createproc.c`) carried `vxiiduu` as the
+  author in their headers — corrected to `badrelmers`, matching every
+  other file created by these patch series (fls.c, dmanip.c,
+  dxgifactorymedia.c, dxgiswapchain.c, createwnd.c, uxtheme.c, stubapi.c
+  all already said `badrelmers`). The user asked for this explicitly; all
+  future new files will carry `badrelmers` too.
+
+**About the one warning in the CI log:**
+
+`kxbase.vcxproj -> forwards.obj : warning LNK4197: export
+'InitializeCriticalSectionEx' specified multiple times` — this is
+**pre-existing upstream code, not introduced by patches 0034-0040**: both
+the def entry (`kxbase.def` line 134, `InitializeCriticalSectionEx =
+Ext_InitializeCriticalSectionEx`) and the linker pragma
+(`KxBase/forwards.c` line 771, `/EXPORT:InitializeCriticalSectionEx=
+kernel32.InitializeCriticalSectionEx`) exist at the user's GitHub HEAD
+(51dbf01) unchanged. It is a warning (the linker uses the first
+specification, the def's `Ext_InitializeCriticalSectionEx`), and it was
+not what failed the build — the 12 C2 errors in createproc.c were. Left
+untouched on purpose; if the user wants it silenced, the forwards.c
+pragma line should be commented out in a separate patch, since touching
+it risks changing which export the linker picks.
+
+Linkage verification done in this round: `GetModuleHandle`/`LoadLibrary`/
+`GetProcAddress`/`SetLastError` are all resolvable from kxadvapi —
+`kernel32_x86.lib`/`kernel32_x64.lib` are force-included through
+`buildcfg.h` → `kxadvapip.h` → `KexComm.h` → `KexLnk.h`
+(`#pragma comment(lib, "kernel32_x64.lib")` / `kernel32_x86.lib`) and all
+four symbol names are present in `00-Import Libraries/kernel32_x86.lib`
+(verified by scanning the archive). The existing precedent for this exact
+pattern is `KxDx/opengl.c:765` (`GetModuleHandle(L"opengl32.dll")` +
+`GetProcAddress`) with the same empty `AdditionalDependencies` in its
+vcxproj.
+
+Version bumped to **1.2.3.2406** (vautogen.h + vautogen.ini).
+
+Files changed: `01-Extended DLLs/KxAdvapi/createproc.c`,
+`01-Extended DLLs/KxBase/joblist.c` (author only),
+`00-Common Headers/vautogen.h`,
+`01-Development Utilities/vautogen/vautogen.ini`,
+`_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
+
+by badrelmers

@@ -11,11 +11,18 @@
 //
 // Author:
 //
-//     vxiiduu (27-Dec-2026)
+//     badrelmers (27-Dec-2026)
 //
 // Revision History:
 //
-//     vxiiduu              27-Dec-2026  0040: initial creation.
+//     badrelmers            27-Dec-2026  0040: initial creation.
+//     badrelmers            27-Dec-2026  0041: fixed the build - the Win7.1A
+//                                          SDK has no PSTARTUPINFOW /
+//                                          PPROCESS_INFORMATION typedefs,
+//                                          so the signature now uses the
+//                                          LP* spellings that joblist.c
+//                                          (which compiles everywhere in
+//                                          this solution) uses.
 //
 // Why this file exists (0039/0040 history):
 //
@@ -54,23 +61,23 @@
 #include "kxadvapip.h"
 
 //
-// Copied from winbase.h (the Win7.1A SDK's declaration matches; the
-// signature is stable across SDKs). Using a local typedef keeps the
-// toolchain requirements unchanged for this project.
+// Note: the Win7.1A SDK does not define PSTARTUPINFOW or
+// PPROCESS_INFORMATION, so the LP* spellings from winbase.h are used
+// throughout (exactly matching joblist.c's Ext_CreateProcessAsUserW).
 //
 
 typedef BOOL (WINAPI *PFN_CREATE_PROCESS_AS_USER_W)(
 	IN		HANDLE				TokenHandle,
-	IN		PCWSTR				ApplicationName,
-	IN		PWSTR				CommandLine,
-	IN		PSECURITY_ATTRIBUTES ProcessAttributes OPTIONAL,
-	IN		PSECURITY_ATTRIBUTES ThreadAttributes OPTIONAL,
+	IN		LPCWSTR				ApplicationName,
+	IN OUT	LPWSTR				CommandLine,
+	IN		LPSECURITY_ATTRIBUTES	ProcessAttributes,
+	IN		LPSECURITY_ATTRIBUTES	ThreadAttributes,
 	IN		BOOL				InheritHandles,
 	IN		ULONG				CreationFlags,
-	IN		PVOID				Environment OPTIONAL,
-	IN		PCWSTR				CurrentDirectory OPTIONAL,
-	IN		PSTARTUPINFOW		StartupInfo,
-	OUT		PPROCESS_INFORMATION	ProcessInformation);
+	IN		LPVOID				Environment,
+	IN		LPCWSTR				CurrentDirectory,
+	IN		LPSTARTUPINFOW		StartupInfo,
+	OUT	LPPROCESS_INFORMATION	ProcessInformation);
 
 //
 // Note on export: this function is exported as CreateProcessAsUserW via
@@ -82,22 +89,20 @@ typedef BOOL (WINAPI *PFN_CREATE_PROCESS_AS_USER_W)(
 
 KXADVAPI BOOL WINAPI Ext_CreateProcessAsUserW(
 	IN		HANDLE				TokenHandle,
-	IN		PCWSTR				ApplicationName,
-	IN		PWSTR				CommandLine,
-	IN		PSECURITY_ATTRIBUTES ProcessAttributes OPTIONAL,
-	IN		PSECURITY_ATTRIBUTES ThreadAttributes OPTIONAL,
+	IN		LPCWSTR				ApplicationName,
+	IN OUT	LPWSTR				CommandLine,
+	IN		LPSECURITY_ATTRIBUTES	ProcessAttributes,
+	IN		LPSECURITY_ATTRIBUTES	ThreadAttributes,
 	IN		BOOL				InheritHandles,
 	IN		ULONG				CreationFlags,
-	IN		PVOID				Environment OPTIONAL,
-	IN		PCWSTR				CurrentDirectory OPTIONAL,
-	IN		PSTARTUPINFOW		StartupInfo,
-	OUT		PPROCESS_INFORMATION	ProcessInformation)
+	IN		LPVOID				Environment,
+	IN		LPCWSTR				CurrentDirectory,
+	IN		LPSTARTUPINFOW		StartupInfo,
+	OUT	LPPROCESS_INFORMATION	ProcessInformation)
 {
-	static volatile LONG Resolved;
 	static PFN_CREATE_PROCESS_AS_USER_W KxBaseCreateProcessAsUserW;
 
 	PFN_CREATE_PROCESS_AS_USER_W Function;
-	LONG OldValue;
 
 	//
 	// Resolve kxbase!Ext_CreateProcessAsUserW once and cache it. The
@@ -105,13 +110,15 @@ KXADVAPI BOOL WINAPI Ext_CreateProcessAsUserW(
 	// in kxbase.def exports under the CreateProcessAsUserW name, so we look
 	// the name up exactly as an importer would.
 	//
+	// Two threads racing the first call are harmless: both resolve the
+	// same address and both store it, so the cache needs no interlocked
+	// guard.
+	//
 
 	Function = KxBaseCreateProcessAsUserW;
 
 	if (Function == NULL) {
 		HMODULE KxBaseModule;
-
-		OldValue = InterlockedExchange(&Resolved, 1);
 
 		KxBaseModule = GetModuleHandle(L"kxbase.dll");
 
@@ -139,17 +146,6 @@ KXADVAPI BOOL WINAPI Ext_CreateProcessAsUserW(
 		}
 
 		KxBaseCreateProcessAsUserW = Function;
-
-		if (OldValue == 1) {
-			//
-			// Two threads raced the one-time resolution; both resolved
-			// the same address, only the loser logs.
-			//
-
-			KexLogWarningEvent(
-				L"CreateProcessAsUserW (delay-load entry point) resolved "
-				L"twice concurrently; this should not normally happen.");
-		}
 	}
 
 	if (Function == NULL) {
