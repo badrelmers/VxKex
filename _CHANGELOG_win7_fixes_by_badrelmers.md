@@ -2676,3 +2676,77 @@ Files changed: `01-Extended DLLs/KxAdvapi/createproc.c`,
 `_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
 
 by badrelmers
+
+## 0042 (27-Dec-2026): sandboxed-child log fallback — the GPU child is no longer a blind spot
+
+The 0041 round produced the decisive breakthrough and a new wall. The vxl
+finally showed the complete interposition chain firing — 26 times:
+
+```
+CreateProcessAsUserW (delay-load path) -> kxbase interposition
+Ext_CreateProcessAsUserW: entry (flags 0x0008040c, ...)
+CreateProcessAsUserW failed: win32 error (87)
+CreateProcessAsUserW retry without the extended attribute list succeeded
+```
+
+— and Chrome's own stderr (`--enable-logging=stderr --v=2`) confirmed the
+GPU process now launches: the error moved from "GPU process launch failed:
+error_code=17/18" to "GPU process exited unexpectedly:
+exit_code=-1073741819" (0xC0000005, access violation) nine times, then the
+browser int3's in gpu_data_manager_impl_private ("GPU process isn't usable.
+Goodbye.") — the crashpad dump from the run is that browser int3 (exception
+0x80000003 at chrome.dll+0x4e0931, PID 7040 = the browser vxl's PID), with
+a clean all-chrome.dll EBP chain.
+
+**The problem: the GPU child that dies with 0xC0000005 is invisible.** It
+writes no vxl — `KexOpenVxlLogForCurrentApplication` opens the log under
+`%ProgramData%\VxKex\Logs`, the restricted-token sandboxed child gets
+STATUS_ACCESS_DENIED there, and logging.c's own comment (from upstream)
+treats that as normal. It writes no crashpad dump either: the 9 crashing
+GPU processes produced exactly one .dmp in the whole run — the browser's
+deliberate int3, not the child's access violation. And the 0033
+ReadProcessMemory(16)-widening interposition never fired in ANY round
+(33/40/41) — meaning the ServiceResolverThunk stub reads never went
+through kxbase's interposed ReadProcessMemory (the broker resolves the
+real kernel32/ntdll functions some other way, or reads them before the
+import rewrite applies). Every fact we have about the child's crash is
+second-hand from the browser.
+
+**Fix (0042): sandboxed-process fallback log directory.** When
+`VxlOpenLog` fails with STATUS_ACCESS_DENIED on the default log
+directory, retry the whole open-log sequence once under
+`%LOCALAPPDATA%\VxKex\Logs`. The Windows sandbox denies write access to
+%ProgramData% but still allows writing inside the user's own profile —
+which is exactly where the crashpad-handler and the user-data-dir live,
+and those demonstrably work in the sandboxed GPU child (the run wrote
+`Crashpad\reports` there). The first attempt in the original directory
+and the retry are now the same helper (`KexpOpenVxlLogInDirectory`), so
+the retry is byte-for-byte the same logic in a different directory. A
+marker event ("Opened log in fallback directory ... most likely a
+sandboxed Chromium child process") makes the fallback visible in the log
+itself.
+
+What the next round buys us: a GPU-child vxl with the full
+initialization trace — DLL rewrites, `Detected Chromium, applying
+compatibility fixes`, the last mapped DLL, the last interposed call —
+i.e. the exact point where the access violation happens, instead of
+nine identical exit codes and nothing else. This is the single datum
+that decides between the remaining hypotheses (ANGLE/d3d11 init AV vs.
+an interposition AV under the restricted token vs. dwrw10 DWrite AV in
+the child).
+
+Implementation notes:
+- `RtlQueryEnvironmentVariable_U(NULL, ...)` reads LOCALAPPDATA from the
+  current process environment; declared in NtDll.h (which also force-
+  links ntdll_x86/x64.lib, so no linkage change was needed).
+- The 26-entry Chromium-launch sequence and every other log path is
+  unchanged for non-sandboxed processes: the fallback triggers only on
+  STATUS_ACCESS_DENIED from the default directory.
+- Version 2407.
+
+Files changed: `KexDll/logging.c`,
+`00-Common Headers/vautogen.h`,
+`01-Development Utilities/vautogen/vautogen.ini`,
+`_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
+
+by badrelmers

@@ -20,37 +20,56 @@
 //
 //     vxiiduu              23-Feb-2024  Initial creation.
 //     vxiiduu              30-Apr-2026  Change logging to disabled by default
+//     badrelmers            27-Dec-2026  0042: sandboxed-process fallback
+//                                          log directory. When VxlOpenLog
+//                                          fails with STATUS_ACCESS_DENIED
+//                                          (the default log directory lives
+//                                          in %ProgramData%, which Chromium
+//                                          sandboxed child processes - the
+//                                          GPU process, renderers - cannot
+//                                          write), retry the whole
+//                                          open-log sequence once with
+//                                          %LOCALAPPDATA%\VxKex\Logs,
+//                                          which the Windows sandbox does
+//                                          grant write access to inside the
+//                                          user's own profile. Without this,
+//                                          every sandboxed child is a blind
+//                                          spot: no vxl, no crashpad dump
+//                                          (the GPU child dies with
+//                                          0xC0000005 before its own
+//                                          crashpad machinery can report),
+//                                          and its access violation is
+//                                          invisible in every round of logs.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
 #include "buildcfg.h"
 #include "kexdllp.h"
 
-NTSTATUS KexOpenVxlLogForCurrentApplication(
-	OUT	PVXLHANDLE	LogHandle)
+//
+// 0042: open the log file in the given directory (DOS path). This is the
+// second half of KexOpenVxlLogForCurrentApplication (assemble name, open
+// directory, VxlOpenLog) split out so the LOCALAPPDATA retry can reuse it
+// verbatim. Returns the NTSTATUS from VxlOpenLog; on ACCESS_DENIED the
+// caller may retry elsewhere.
+//
+
+STATIC NTSTATUS KexpOpenVxlLogInDirectory(
+	OUT	PVXLHANDLE	LogHandle,
+	IN	PUNICODE_STRING DosLogDir)
 {
 	NTSTATUS Status;
-	UNICODE_STRING LogDir;
-	WCHAR LogFileBuffer[MAX_PATH];
+	UNICODE_STRING NtLogDir;
 	UNICODE_STRING LogFileName;
+	WCHAR LogFileBuffer[MAX_PATH];
 	UNICODE_STRING SourceApplication;
 	HANDLE LogDirHandle;
 	OBJECT_ATTRIBUTES ObjectAttributes;
 	USHORT TemporaryLength;
 
-	ASSERT (LogHandle != NULL);
-	ASSERT (KexData != NULL);
-	ASSERT (KexData->LogHandle == NULL);
-
-	if (!(KexData->Flags & KEXDATA_FLAG_ENABLE_LOGGING)) {
-		// Don't open a log file.
-		*LogHandle = NULL;
-		return STATUS_USER_DISABLED;
-	}
-
 	Status = RtlDosPathNameToNtPathName_U_WithStatus(
-		KexData->LogDir.Buffer,
-		&LogDir,
+		DosLogDir->Buffer,
+		&NtLogDir,
 		NULL,
 		NULL);
 
@@ -69,7 +88,7 @@ NTSTATUS KexOpenVxlLogForCurrentApplication(
 
 		InitializeObjectAttributes(
 			&ObjectAttributes,
-			&LogDir,
+			&NtLogDir,
 			OBJ_CASE_INSENSITIVE,
 			NULL,
 			NULL);
@@ -80,10 +99,8 @@ NTSTATUS KexOpenVxlLogForCurrentApplication(
 			&ObjectAttributes,
 			FILE_SHARE_READ | FILE_SHARE_WRITE);
 
-		ASSERT (NT_SUCCESS(Status));
-
 		if (!NT_SUCCESS(Status)) {
-			return Status;
+			leave;
 		}
 
 		//
@@ -130,13 +147,80 @@ NTSTATUS KexOpenVxlLogForCurrentApplication(
 			&ObjectAttributes,
 			GENERIC_WRITE,
 			FILE_OVERWRITE_IF);
-
-		// We can get STATUS_ACCESS_DENIED if running in a sandboxed Chromium process.
-		// This is normal and there's nothing wrong.
-		ASSERT (NT_SUCCESS(Status) || Status == STATUS_ACCESS_DENIED);
 	} finally {
-		RtlFreeUnicodeString(&LogDir);
+		RtlFreeUnicodeString(&NtLogDir);
 		SafeClose(LogDirHandle);
+	}
+
+	return Status;
+}
+
+NTSTATUS KexOpenVxlLogForCurrentApplication(
+	OUT	PVXLHANDLE	LogHandle)
+{
+	NTSTATUS Status;
+	UNICODE_STRING LocalAppData;
+	UNICODE_STRING FallbackDir;
+	WCHAR FallbackDirBuffer[MAX_PATH];
+
+	ASSERT (LogHandle != NULL);
+	ASSERT (KexData != NULL);
+	ASSERT (KexData->LogHandle == NULL);
+
+	if (!(KexData->Flags & KEXDATA_FLAG_ENABLE_LOGGING)) {
+		// Don't open a log file.
+		*LogHandle = NULL;
+		return STATUS_USER_DISABLED;
+	}
+
+	Status = KexpOpenVxlLogInDirectory(LogHandle, &KexData->LogDir);
+
+	if (NT_SUCCESS(Status) || Status != STATUS_ACCESS_DENIED) {
+		return Status;
+	}
+
+	//
+	// 0042: we are a sandboxed process (Chromium GPU process / renderer
+	// under a restricted token, most often) which cannot write the default
+	// %ProgramData%\VxKex\Logs directory. Retry once under
+	// %LOCALAPPDATA%\VxKex\Logs - inside the user's own profile, which the
+	// Windows sandbox does allow writing. This single retry turns every
+	// sandboxed child from a blind spot (no vxl at all - its crashes were
+	// invisible across the whole 0033-0041 investigation) into a fully
+	// logged process.
+	//
+
+	RtlInitConstantUnicodeString(&LocalAppData, L"LOCALAPPDATA");
+
+	RtlInitEmptyUnicodeString(
+		&FallbackDir,
+		FallbackDirBuffer,
+		ARRAYSIZE(FallbackDirBuffer));
+
+	Status = RtlQueryEnvironmentVariable_U(
+		NULL,
+		&LocalAppData,
+		&FallbackDir);
+
+	if (!NT_SUCCESS(Status)) {
+		return STATUS_ACCESS_DENIED;
+	}
+
+	RtlAppendUnicodeToString(&FallbackDir, L"\\VxKex\\Logs");
+
+	Status = KexpOpenVxlLogInDirectory(LogHandle, &FallbackDir);
+
+	if (NT_SUCCESS(Status)) {
+		//
+		// A marker event so the fallback is visible in the log itself:
+		// the following entries in this file come from a sandboxed child.
+		//
+
+		KexLogInformationEvent(
+			L"Opened log in fallback directory %wZ "
+			L"(default log directory was access denied; this process is "
+			L"most likely a sandboxed Chromium child process)",
+			&FallbackDir);
 	}
 
 	return Status;
