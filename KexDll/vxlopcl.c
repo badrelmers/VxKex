@@ -78,9 +78,10 @@ STATIC CONST CHAR VXLL_MAGIC[] = {'V','X','L','L'};
 // sandbox's own "SANDBOX_INTERCEPT OriginalFunctions g_originals" without
 // needing any sandbox header: it is a plain array of pointers.
 //
-// The name is looked up dynamically (GetModuleHandle + GetProcAddress) so
-// that non-Chromium processes never touch this path, and a failure to find
-// it simply means "not a sandboxed child" - the normal ntdll path is used.
+// The name is looked up dynamically through the NT loader
+// (LdrGetProcedureAddress on the ntdll base) so that non-Chromium
+// processes never touch this path, and a failure to find it simply
+// means "not a sandboxed child" - the normal ntdll path is used.
 //
 
 #define KEXP_SANDBOX_MAP_VIEW_INDEX          0
@@ -120,39 +121,142 @@ STATIC BOOLEAN KexpIsNtdllStubPatched(IN PCVOID StubAddress)
 // was not found, or the entry is empty - in which case the caller uses the
 // normal (unpatched) ntdll path.
 //
+// 0045: the first draft resolved "g_originals" by taking the address of
+// kernel32!GetProcAddress and calling it through a CDECL function pointer.
+// That is exactly what VC10 refuses to compile under /Gz (default calling
+// convention __stdcall): error C2165 "left-side modifier : cannot modify
+// pointers to data", because the cast applies a calling convention to a
+// data pointer expression. The NT loader API does the same job cleanly -
+// LdrGetDllHandleByName("ntdll.dll") for the module handle (cached in
+// KexData->SystemDllBase, which KexLdrGetSystemDllBase fills the same way)
+// and LdrGetProcedureAddress for the exported symbol - with no function
+// pointer casting at all.
+//
 
 STATIC PCVOID KexpGetSandboxOriginalStub(IN ULONG Index)
 {
-	PCVOID (CDECL * GetProcAddressPtr)(HMODULE, LPCSTR);
-	HMODULE Kernel32Module;
-	HMODULE NtdllModule;
-	PVOID (NTAPI * Table)[KEXP_SANDBOX_MAX_ORIGINALS];
+	ANSI_STRING ProcedureName;
+	PVOID NtdllBase;
+	PVOID StubAddress;
+	NTSTATUS Status;
 
-	Kernel32Module = GetModuleHandle(L"kernel32.dll");
-	if (Kernel32Module == NULL) {
+	if (Index >= KEXP_SANDBOX_MAX_ORIGINALS) {
 		return NULL;
 	}
 
-	GetProcAddressPtr = (PCVOID (CDECL *)(HMODULE, LPCSTR))
-		GetProcAddress(Kernel32Module, "GetProcAddress");
+	//
+	// The ntdll base address is cached in KexData at DllMain time
+	// (KexLdrGetSystemDllBase resolves it with LdrGetDllHandleByName).
+	// Fall back to resolving it ourselves if it is somehow missing.
+	//
 
-	if (GetProcAddressPtr == NULL) {
+	NtdllBase = KexData->SystemDllBase;
+
+	if (NtdllBase == NULL) {
+		UNICODE_STRING NtdllBaseName;
+
+		RtlInitConstantUnicodeString(&NtdllBaseName, L"ntdll.dll");
+
+		Status = LdrGetDllHandleByName(&NtdllBaseName, NULL, &NtdllBase);
+		if (!NT_SUCCESS(Status)) {
+			return NULL;
+		}
+	}
+
+	//
+	// g_originals is the pointer table the Chromium sandbox broker wrote
+	// into this process (sandbox interception.cc: "OriginalFunctions
+	// g_originals"). It is an ordinary exported data symbol, so the
+	// procedure-address API returns its address directly.
+	//
+
+	RtlInitConstantAnsiString(&ProcedureName, "g_originals");
+
+	StubAddress = NULL;
+	Status = LdrGetProcedureAddress(
+		NtdllBase,
+		&ProcedureName,
+		0,
+		&StubAddress);
+
+	if (!NT_SUCCESS(Status)) {
 		return NULL;
 	}
 
-	NtdllModule = GetModuleHandle(L"ntdll.dll");
-	if (NtdllModule == NULL) {
-		return NULL;
+	//
+	// The table is SANDBOX_INTERCEPT OriginalFunctions g_originals, i.e.
+	// void *g_originals[INTERCEPTOR_MAX_ID]. Entry 0 is NtMapViewOfSection,
+	// entry 1 is NtUnmapViewOfSection; each points at a thunk whose first
+	// bytes are the unpatched ntdll syscall stub.
+	//
+
+	return ((PCVOID *) StubAddress)[Index];
+}
+
+//
+// 0044/0045: typed escaped-call helpers. The sandbox's saved original
+// stub has the exact same signature as the ntdll export it replaces, so
+// each helper declares a properly-typed function pointer VARIABLE and
+// calls it. VC10 under /Gz rejected the earlier inline-cast form with
+// C2165 (calling-convention cast on a data pointer expression); a typed
+// pointer variable is the correct way to make the indirect call. If the
+// g_originals table is absent (not actually a Chromium sandboxed child,
+// or a sandbox build that did not write it), fall back to calling the
+// export anyway - the stub-patch check that routed us here is
+// conservative, and a non-Chromium patcher would have left the syscall
+// path intact.
+//
+
+STATIC NTSTATUS NTAPI KexpMapViewOfSectionEscaped(
+	IN		HANDLE				SectionHandle,
+	IN		HANDLE				ProcessHandle,
+	IN OUT	PPVOID				BaseAddress,
+	IN		ULONG				ZeroBits,
+	IN		SIZE_T				CommitSize,
+	IN OUT	PLONGLONG			SectionOffset OPTIONAL,
+	IN OUT	PSIZE_T				ViewSize,
+	IN		SECTION_INHERIT		InheritDisposition,
+	IN		ULONG				AllocationType,
+	IN		ULONG				Win32Protect)
+{
+	NTSTATUS (NTAPI * Stub)(HANDLE, HANDLE, PPVOID, ULONG, SIZE_T,
+		PLONGLONG, PSIZE_T, SECTION_INHERIT, ULONG, ULONG);
+
+	Stub = (NTSTATUS (NTAPI *)(HANDLE, HANDLE, PPVOID, ULONG, SIZE_T,
+		PLONGLONG, PSIZE_T, SECTION_INHERIT, ULONG, ULONG))
+		KexpGetSandboxOriginalStub(KEXP_SANDBOX_MAP_VIEW_INDEX);
+
+	if (Stub == NULL) {
+		return NtMapViewOfSection(
+			SectionHandle, ProcessHandle, BaseAddress, ZeroBits,
+			CommitSize, SectionOffset, ViewSize, InheritDisposition,
+			AllocationType, Win32Protect);
 	}
 
-	Table = (PVOID (NTAPI *)[KEXP_SANDBOX_MAX_ORIGINALS])
-		GetProcAddressPtr(NtdllModule, "g_originals");
+	return Stub(
+		SectionHandle, ProcessHandle, BaseAddress, ZeroBits, CommitSize,
+		SectionOffset, ViewSize, InheritDisposition, AllocationType,
+		Win32Protect);
+}
 
-	if (Table == NULL || Index >= KEXP_SANDBOX_MAX_ORIGINALS) {
-		return NULL;
+//
+// 0044/0045: the same escaped call for NtUnmapViewOfSection.
+//
+
+STATIC NTSTATUS NTAPI KexpUnmapViewOfSectionEscaped(
+	IN		HANDLE				ProcessHandle,
+	IN		PVOID				BaseAddress)
+{
+	NTSTATUS (NTAPI * Stub)(HANDLE, PVOID);
+
+	Stub = (NTSTATUS (NTAPI *)(HANDLE, PVOID))
+		KexpGetSandboxOriginalStub(KEXP_SANDBOX_UNMAP_VIEW_INDEX);
+
+	if (Stub == NULL) {
+		return NtUnmapViewOfSection(ProcessHandle, BaseAddress);
 	}
 
-	return (*Table)[Index];
+	return Stub(ProcessHandle, BaseAddress);
 }
 
 //
@@ -170,11 +274,8 @@ STATIC PCVOID KexpGetSandboxOriginalStub(IN ULONG Index)
 	SectionHandle, ProcessHandle, BaseAddress, ZeroBits, CommitSize, \
 	SectionOffset, ViewSize, InheritDisposition, AllocationType, \
 	Win32Protect) \
-	(KexpIsNtdllStubPatched((PCVOID) &NtMapViewOfSection) ? \
-		((NTSTATUS (NTAPI *)( \
-			HANDLE, HANDLE, PPVOID, ULONG_PTR, SIZE_T, \
-			PLARGE_INTEGER, PSIZE_T, ULONG, ULONG, ULONG)) \
-			KexpGetSandboxOriginalStub(KEXP_SANDBOX_MAP_VIEW_INDEX)) ( \
+	((KexpIsNtdllStubPatched((PCVOID) &NtMapViewOfSection)) ? \
+		KexpMapViewOfSectionEscaped( \
 			SectionHandle, ProcessHandle, BaseAddress, ZeroBits, \
 			CommitSize, SectionOffset, ViewSize, InheritDisposition, \
 			AllocationType, Win32Protect) : \
@@ -190,10 +291,8 @@ STATIC PCVOID KexpGetSandboxOriginalStub(IN ULONG Index)
 //
 
 #define KexpUnmapViewOfSection(ProcessHandle, BaseAddress) \
-	(KexpIsNtdllStubPatched((PCVOID) &NtUnmapViewOfSection) ? \
-		((NTSTATUS (NTAPI *)(HANDLE, PVOID)) \
-			KexpGetSandboxOriginalStub(KEXP_SANDBOX_UNMAP_VIEW_INDEX)) ( \
-			ProcessHandle, BaseAddress) : \
+	((KexpIsNtdllStubPatched((PCVOID) &NtUnmapViewOfSection)) ? \
+		KexpUnmapViewOfSectionEscaped(ProcessHandle, BaseAddress) : \
 		NtUnmapViewOfSection(ProcessHandle, BaseAddress))
 
 //

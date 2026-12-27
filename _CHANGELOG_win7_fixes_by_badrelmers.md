@@ -2750,3 +2750,180 @@ Files changed: `KexDll/logging.c`,
 `_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
 
 by badrelmers
+
+## 0043 (27-Dec-2026): build fix for the 0042 round — the unreferenced local variable
+
+**The failure.** The 0042 round was verified locally (chain check
+0034→0042, cumulative apply, code asserts) but the first CI run after
+pushing it failed the x64 Debug build with exactly one warning treated as
+one error:
+
+```
+logging.c(165): warning C4101: 'LocalAppDataLength' : unreferenced local variable
+logging.c(165): error C2220: warning treated as error - no 'object' file generated
+```
+
+**The cause.** A leftover from an earlier draft of the fallback logic:
+`KexOpenVxlLogForCurrentApplication` still declared
+`ULONG LocalAppDataLength;` next to `FallbackDirBuffer`, but nothing
+reads or writes it. The final code takes the length implicitly:
+`RtlQueryEnvironmentVariable_U(NULL, &LocalAppData, &FallbackDir)`
+fills `FallbackDir.Length` itself (that is why the function takes the
+destination string by value — its MaximumLength is the input, its
+Length is the output), and `RtlAppendUnicodeToString` keeps
+`FallbackDir` consistent after the `\VxKex\Logs` append. The project
+compiles `/W3 /WX`, so level-4-adjacent C4101 is fatal — the same
+`/WX` class of regression as the 0029 C4101 fix (unreferenced
+`AppPolicyProcessCommandLine` in vtoutput.c, removed identically) and
+the 0035 C2061 build break.
+
+**The fix (0043).** Delete the one declaration. Nothing else in the
+0042 logic changes: the `STATUS_ACCESS_DENIED` retry under
+`%LOCALAPPDATA%\VxKex\Logs`, the shared `KexpOpenVxlLogInDirectory`
+helper, and the sandboxed-child marker event are untouched, so a
+sandboxed child that cannot write `%ProgramData%` still gets a vxl
+under `%LOCALAPPDATA%`.
+
+Version stays **2407** (the 0042 round; no binary-affecting change
+beyond failing to compile in CI — the removal restores exactly the
+code the 0042 round described and tested locally, where the same
+`/W3 /WX` flags just had not been run through the full solution build
+in the x64 Debug configuration).
+
+Files changed: `KexDll/logging.c` (one line removed),
+`_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
+
+by badrelmers
+
+## 0044 (27-Dec-2026): the Chrome sandboxed-child crash root-caused — the vxl log open itself was dying on the sandbox-patched ntdll
+
+**The evidence (the 2407 round: crashpad dump + 3 vxl + loggg).** The
+crashpad dump the user attached is the *browser* process's own deliberate
+`int3` (exception 0x80000003 at chrome.dll+0x4e0931, thread 2696) — the
+"GPU process isn't usable. Goodbye." FATAL after 9 GPU-process crashes,
+which loggg shows as 8× `exit_code=-1073741819` (0xC0000005, access
+violation) and 1× `exit_code=-1073741571` (0xC00000FD, stack overflow),
+each child dying within ~100–200 ms of launch. Three vxls exist for the
+run: the browser (7204), the crashpad-handler child (4412), and the
+NetworkService child (3148) — the two children that run *without* the
+sandbox. The GPU child (`--type=gpu-process`), the one that actually
+crashes, produced **no vxl at all** even though the installed build is
+2407 (the 0042 LOCALAPPDATA fallback is in it) and VxKex demonstrably
+propagates into every child (26 launch sequences in the browser vxl).
+
+**The root cause.** Chrome's sandbox broker (`PatchNtdll`,
+sandbox `InterceptionManager`) hot-patches
+`ntdll!NtMapViewOfSection` and `ntdll!NtUnmapViewOfSection` **in the
+suspended child process before it ever runs**: the first bytes of each
+syscall stub are replaced with a jump into a sandbox thunk, and the broker
+writes a `g_originals[]` pointer table into the child via
+`TransferVariable` ("g_originals" — entry 0 MapView, entry 1 UnmapView —
+each pointing at a thunk whose head holds the *original* stub bytes).
+The thunk's dispatcher routes the call through the sandbox IPC, which
+requires the child-side target-services state that only comes up inside
+`chrome_elf` long after process start.
+
+VxKex opens its vxl log from **KexDll DllMain — loader time**, and
+`VxlOpenLog` maps its header with `NtMapViewOfSection`. In the GPU child,
+that call was therefore the *first* call into a patched stub — before the
+sandbox's child-side IPC exists. The jump lands in thunk dispatcher code
+that touches state which is not initialized, and the child dies with
+0xC0000005 (and in one round, 0xC00000FD) within ~100 ms — before a
+single log byte is written. That explains every observation at once:
+sandboxed children crash instantly and have no vxl (the log open is the
+first casualty, not the bystander), non-sandboxed children (crashpad
+handler, NetworkService) log fine, and the browser — which makes the
+launch calls but whose own stubs are unpatched — survives until its
+deliberate int3.
+
+**The fix (0044).** `VxlOpenLog`/`VxlCloseLog` (vxlopcl.c) no longer call
+the possibly-patched exports directly. `KexpIsNtdllStubPatched()` checks
+whether the stub at `&NtMapViewOfSection` still begins with the classic
+`mov eax, imm32` (0xB8) prologue; if it does, the normal export is used
+(unchanged behavior for every non-sandboxed process). If it does not (a
+sandbox hot-patch), `KexpGetSandboxOriginalStub()` looks up the
+`g_originals` symbol the broker wrote into this process
+(GetModuleHandle+GetProcAddress on ntdll — no sandbox headers needed)
+and calls through the sandbox's *own saved original stub*, which performs
+the raw syscall directly: no sandbox jump, no uninitialized dispatcher, no
+IPC. The same escape covers `NtUnmapViewOfSection` in the close path.
+
+**What the next round buys us.** If the hypothesis is right, the GPU
+child's next run produces a real vxl under `%LOCALAPPDATA%\VxKex\Logs`
+(the 0042 fallback handles the ProgramData denial) with the full
+initialization trace — and if the child still crashes, the vxl now shows
+*where*, turning the last blind spot into a normal diagnosable crash. If
+instead the child runs clean, Chrome 110 x32 boots: the GPU process was
+the only thing between exit_code=-1073741819 and a working browser.
+
+Implementation notes:
+- The `g_originals` lookup is dynamic; non-Chromium processes never
+  reach it (the stub check short-circuits first, and an unpached stub
+  means the macro's fallback arm is a plain call).
+- The one-byte 0xB8 check is deliberately conservative: any tampering
+  (not just Chrome's) routes through the saved-original path when
+  available, and when `g_originals` is absent the call falls back to the
+  plain export exactly as before.
+- VxKex's own propagation writes its hooks into the child *before* the
+  sandbox's `PatchNtdll` runs (both operate on the same suspended
+  process; propagation completes inside `NtCreateUserProcess`, the
+  sandbox patching happens after `SpawnTarget` returns), so there is no
+  ordering conflict between the two patch sets.
+
+Version 2409.
+
+Files changed: `KexDll/vxlopcl.c`,
+`_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
+
+by badrelmers
+
+## 0045 (27-Dec-2026): build fix for 0044 — C2165 — and the version bump 0044 forgot
+
+**What broke.** The 0044 CI run died in KexDll with two of the same error:
+
+    vxlopcl.c(129): error C2165: 'left-side modifier' : cannot modify pointers to data
+    vxlopcl.c(148): error C2165: 'left-side modifier' : cannot modify pointers to data
+
+KexDll compiles with `/Gz` (default calling convention `__stdcall`), and
+0044's `KexpGetSandboxOriginalStub` had casts like
+
+    (PCVOID (CDECL *)(HMODULE, LPCSTR)) GetProcAddress(...)
+
+and
+
+    ((NTSTATUS (NTAPI *)(...)) KexpGetSandboxOriginalStub(...)) (args...)
+
+Both apply a calling-convention modifier to the result of a *function
+call* (a non-lvalue) rather than to a declared pointer variable — exactly
+what C2165 forbids. VC10's `/Gz` makes the compiler picky about it
+where a plain `/Gd` build would have let it slide.
+
+**The fix.** The call-through-indirect-pointer work moved into two
+properly declared `STATIC NTSTATUS NTAPI` helper functions
+(`KexpMapViewOfSectionEscaped`, `KexpUnmapViewOfSectionEscaped`), each
+declaring a *typed function pointer variable* and calling it — the
+legal form of the same indirect call. The `g_originals` lookup itself no
+longer goes through kernel32's `GetProcAddress` at all: it uses the NT
+loader (`LdrGetDllHandleByName` on the cached `KexData->SystemDllBase`,
+then `LdrGetProcedureAddress` for the exported `g_originals` data
+symbol), the same pattern `ashcrsup.c` already uses, with no
+calling-convention casts anywhere. The helper signatures now mirror the
+`NtDll.h` prototypes exactly (`ULONG ZeroBits`, `PLONGLONG
+SectionOffset`, `SECTION_INHERIT InheritDisposition`), and the macros
+keep routing unpatched-stub processes to a byte-identical plain call.
+
+**The missed version bump.** 0044 also failed to bump the version the
+way every patch in this series does — `vautogen.ini`'s `BuildNumber`
+plus the regenerated `vautogen.h` (`KEX_VERSION_DW/FV/STR`). That was
+an omission, not a decision; it is now done: **version 2409**
+(`0x80000969`, matching the 0042 formula `0x80000000 | BuildNumber`).
+The 0044 changelog entry's "Version 2409" line is now backed by actual
+versioned binaries, so the next vxl's version banner identifies the
+0044/0045 build unambiguously.
+
+Files changed: `KexDll/vxlopcl.c` (C2165 fix + NT-loader lookup),
+`01-Development Utilities/vautogen/vautogen.ini` and
+`00-Common Headers/vautogen.h` (BuildNumber 2407 → 2409),
+`_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
+
+by badrelmers
