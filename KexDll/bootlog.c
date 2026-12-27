@@ -18,6 +18,17 @@
 //     the child dies mid-initialization, the last line in the file is the
 //     last thing it ever did.
 //
+//     0047: compile fix for the 0046 CI build - two errors the VS2010
+//     compiler flagged. (1) the KexNtWriteFile buffer argument was cast
+//     to PCVOID while the prototype takes PVOID, and with /WX the C4090
+//     'different const qualifiers' warning was fatal; now a plain
+//     (PVOID) cast like every other call site. (2) RtlStringCchPrintfA
+//     does not exist in this project's headers for a DLL target (only
+//     NtStrSafe.h defines it, and that header is only included for
+//     KEX_TARGET_TYPE_SYS), so it compiled as undeclared (C4013, also
+//     fatal); the status suffix is now formatted by hand from a static
+//     hex-digit table. Version 2411.
+//
 // Author:
 //
 //     badrelmers (27-Dec-2026)
@@ -40,6 +51,13 @@
 
 STATIC HANDLE KexpBootLogFileHandle;
 STATIC BOOLEAN KexpBootLogAttempted;
+
+//
+// 0047: hex digits for the hand-rolled status formatter in
+// KexpBootTrace (see the comment there).
+//
+
+STATIC CONST CHAR HexDigit[16] = "0123456789ABCDEF";
 
 //
 // 0046: write one ASCII line to the bootstrap trace file at the current
@@ -82,7 +100,7 @@ STATIC NTSTATUS KexpBootWriteLine(
 		NULL,
 		NULL,
 		&IoStatusBlock,
-		(PCVOID) Line->Buffer,
+		(PVOID) Line->Buffer,
 		Line->Length,
 		&ByteOffset,
 		NULL);
@@ -246,7 +264,7 @@ STATIC NTSTATUS KexpBootOpenLogFile(VOID)
 	//
 
 	RtlInitConstantAnsiString(&BannerLine,
-		"VxKex 1.2.3.2410 bootstrap trace (0046)\r\n");
+		"VxKex 1.2.3.2411 bootstrap trace (0047)\r\n");
 	KexpBootWriteLine(&BannerLine);
 
 	return STATUS_SUCCESS;
@@ -285,22 +303,43 @@ VOID KexpBootTrace(
 	}
 
 	if (Status != 0) {
-		CHAR StatusBuffer[32];
-		ULONG StatusLength;
+		ULONG Remaining;
 
-		RtlStringCchPrintfA(
-			StatusBuffer,
-			ARRAYSIZE(StatusBuffer),
-			"; status 0x%08X\r\n",
-			(ULONG) Status);
+		//
+		// 0047: no printf machinery is available here. KexDll compiles
+		// with KexStrSafe.h (the user-mode StrSafe.h flavor), which has
+		// no RtlStringCchPrintfA - that lives only in NtStrSafe.h, which
+		// KEX_TARGET_TYPE_DLL does not include, and the 0046 code used
+		// it undeclared (C4013, fatal under /WX). Formatting the status
+		// by hand is eight hex digits of shifting, needs no CRT, no
+		// va_list, and cannot fault.
+		//
 
-		StatusLength = 0;
-		while (StatusBuffer[StatusLength] != '\0') {
-			StatusLength++;
-		}
+		LineBuffer[Offset++] = ';';
+		LineBuffer[Offset++] = ' ';
+		LineBuffer[Offset++] = 's';
+		LineBuffer[Offset++] = 't';
+		LineBuffer[Offset++] = 'a';
+		LineBuffer[Offset++] = 't';
+		LineBuffer[Offset++] = 'u';
+		LineBuffer[Offset++] = 's';
+		LineBuffer[Offset++] = ' ';
+		LineBuffer[Offset++] = '0';
+		LineBuffer[Offset++] = 'x';
 
-		RtlCopyMemory(LineBuffer + Offset, StatusBuffer, StatusLength);
-		Offset += StatusLength;
+		Remaining = (ULONG) Status;
+		LineBuffer[Offset++] = HexDigit[(Remaining >> 28) & 0xF];
+		LineBuffer[Offset++] = HexDigit[(Remaining >> 24) & 0xF];
+		LineBuffer[Offset++] = HexDigit[(Remaining >> 20) & 0xF];
+		LineBuffer[Offset++] = HexDigit[(Remaining >> 16) & 0xF];
+		LineBuffer[Offset++] = HexDigit[(Remaining >> 12) & 0xF];
+		LineBuffer[Offset++] = HexDigit[(Remaining >> 8) & 0xF];
+		LineBuffer[Offset++] = HexDigit[(Remaining >> 4) & 0xF];
+		LineBuffer[Offset++] = HexDigit[Remaining & 0xF];
+
+		LineBuffer[Offset++] = '\r';
+		LineBuffer[Offset++] = '\n';
+		LineBuffer[Offset] = '\0';
 	} else {
 		LineBuffer[Offset++] = '\r';
 		LineBuffer[Offset++] = '\n';

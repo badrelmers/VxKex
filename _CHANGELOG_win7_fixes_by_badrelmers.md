@@ -3004,3 +3004,60 @@ Files changed: `KexDll/bootlog.c` (new),
 `_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
 
 by badrelmers
+
+## 0047 (27-Dec-2026): 0046 compile fix — two VS2010 errors, one root cause
+
+**What CI said.** The 0046 build died inside `KexDll/bootlog.c` with:
+
+```
+bootlog.c(85): warning C4090: 'function' : different 'const' qualifiers
+bootlog.c(291): warning C4013: 'RtlStringCchPrintfA' undefined; assuming extern returning int
+bootlog.c(85): error C2220: warning treated as error - no 'object' file generated
+```
+
+Two independent mistakes in the 0046 code, both fatal because KexDll
+compiles with `/WX`.
+
+**Error 1 — `bootlog.c(85)`, C4090 + C2220.** The `KexNtWriteFile`
+prototype takes `IN PVOID Buffer`, but 0046 passed
+`(PCVOID) Line->Buffer` — casting a `PCHAR` to a `const VOID *` and then
+into a `PVOID` parameter. VC10's C compiler flags exactly that as C4090
+('function': different 'const' qualifiers), and under `/WX` a warning is
+an error, so no object file was produced. The fix is the cast every
+other call site in the project uses: plain `(PVOID) Line->Buffer` (the
+buffer is a local `LineBuffer` we own; nothing is const about it).
+
+**Error 2 — `bootlog.c(291)`, C4013.** `RtlStringCchPrintfA` was called
+with no declaration in sight. This project has two safe-string header
+flavors: `KexStrSafe.h` (user-mode, included for `KEX_TARGET_TYPE_DLL`
+targets like KexDll via `KexComm.h`) and `NtStrSafe.h` (the WDK-style
+one, included only for `KEX_TARGET_TYPE_SYS`). `RtlStringCchPrintfA`
+exists **only** in `NtStrSafe.h`, so inside KexDll it is simply not a
+function that exists; 0046 used it because it looked right, and C4013
+('undefined; assuming extern returning int') followed — again fatal
+under `/WX`, and even without `/WX` the assumed `int` return would have
+corrupted the status formatting at runtime on x64.
+
+The replacement cannot depend on any printf machinery at all, and does
+not: the `"; status 0x%08X\r\n"` suffix is now formatted by hand —
+eleven literal characters stored with `LineBuffer[Offset++] = 's';`
+style assignments, then eight nibbles from a static
+`HexDigit[16] = "0123456789ABCDEF"` table, then CRLF. No CRT, no
+`va_list`, nothing that can fault or fail; the trace line for a stage
+like `KexDataInitialize` now reads for example
+`KexDataInitialize done; status 0xC000009A`.
+
+**Version 2411.** `vautogen.ini` BuildNumber 2410 → 2411,
+`vautogen.h` regenerated (`KEX_VERSION_DW 0x8000096b`, FV/STR
+1,2,3,2411) with the exact encoding previous rounds verified
+(UTF-16-LE + BOM + CRLF for the header, UTF-8 + BOM for the ini). The
+bootstrap banner in `bootlog.c` now says
+`VxKex 1.2.3.2411 bootstrap trace (0047)` so a trace file identifies
+which build wrote it.
+
+Files changed: `KexDll/bootlog.c` (both fixes + banner),
+`01-Development Utilities/vautogen/vautogen.ini` (2411),
+`00-Common Headers/vautogen.h` (2411),
+`_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
+
+by badrelmers
