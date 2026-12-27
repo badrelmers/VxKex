@@ -65,6 +65,25 @@ GENERATE_SYSCALL(NtCreateUserProcess,				0x005D, 0x00AA, 0x00, 0x2C,
 	IN OUT	PPS_CREATE_INFO					CreateInfo,
 	IN		PPS_ATTRIBUTE_LIST				AttributeList OPTIONAL);
 
+//
+// 0046: NtCreateFile for the sandbox-safe bootstrap trace writer
+// (bootlog.c). Win32K.sys is not involved; the Ecx value is 0 and the
+// stack bytes cleaned are 0x2C (11 arguments).
+//
+
+GENERATE_SYSCALL(NtCreateFile,						0x0052, 0x0052, 0x00, 0x2C,
+	OUT		PHANDLE							FileHandle,
+	IN		ACCESS_MASK						DesiredAccess,
+	IN		POBJECT_ATTRIBUTES				ObjectAttributes,
+	OUT		PIO_STATUS_BLOCK				IoStatusBlock,
+	IN		PLONGLONG						AllocationSize OPTIONAL,
+	IN		ULONG							FileAttributes,
+	IN		ULONG							ShareAccess,
+	IN		ULONG							CreateDisposition,
+	IN		ULONG							CreateOptions,
+	IN		PVOID							EaBuffer OPTIONAL,
+	IN		ULONG							EaLength);
+
 GENERATE_SYSCALL(NtProtectVirtualMemory,			0x00D7, 0x004D, 0x00, 0x14,
 	IN		HANDLE		ProcessHandle,
 	IN OUT	PPVOID		BaseAddress,

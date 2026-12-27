@@ -280,6 +280,7 @@
     <ClCompile Include="ashdetec.c" />
     <ClCompile Include="ashinit.c" />
     <ClCompile Include="ashselec.c" />
+    <ClCompile Include="bootlog.c" />
     <ClCompile Include="avrf.c" />
     <ClCompile Include="cpiwbypa.c" />
     <ClCompile Include="critsect.c" />

@@ -97,6 +97,15 @@ BOOL WINAPI DllMain(
 	Teb = NtCurrentTeb();
 	Peb = Teb->ProcessEnvironmentBlock;
 
+	//
+	// 0046: first thing in DllMain, before anything else can fail, drop one
+	// trace line into the sandbox-safe bootstrap file. The reason code tells
+	// us which of the three DllMain invocations this is; if the process dies
+	// before any line is written, the child never even reached KexDll.
+	//
+
+	KexpBootTrace("DllMain entry", (NTSTATUS) Reason);
+
 	if (Reason == DLL_PROCESS_VERIFIER) {
 		//
 		// Register a useless descriptor with app verifier system.
@@ -115,6 +124,13 @@ BOOL WINAPI DllMain(
 
 		KexDataInitialize(&KexData);
 		KexData->KexDllBase = DllBase;
+
+		//
+		// 0046: KexDataInitialize resolved the ntdll base and read the config.
+		// Record that the process survived the whole initialization block.
+		//
+
+		KexpBootTrace("KexDataInitialize done", STATUS_SUCCESS);
 	}
 
 	if ((KexData->Flags & KEXDATA_FLAG_MSIEXEC) &&
@@ -167,10 +183,23 @@ BOOL WINAPI DllMain(
 		}
 
 		//
+		// 0046: the 0042/0044 VxlOpenLog path (NtCreateFile, section mapping
+		// through the possibly sandbox-patched stubs, LOCALAPPDATA fallback).
+		// If the process dies inside this call, the bootstrap trace stops
+		// between the next two lines - the exact blind spot of every round
+		// from 0033 to 0044.
+		//
+
+		KexpBootTrace("VxlOpenLog entry", STATUS_SUCCESS);
+
+		//
 		// Open log file.
 		//
 
 		Status = KexOpenVxlLogForCurrentApplication(&KexData->LogHandle);
+
+		KexpBootTrace("VxlOpenLog returned", Status);
+
 
 		//
 		// Hook hard errors so that we can log various kinds of loader failures.

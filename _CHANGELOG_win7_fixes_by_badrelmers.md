@@ -2927,3 +2927,80 @@ Files changed: `KexDll/vxlopcl.c` (C2165 fix + NT-loader lookup),
 `_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
 
 by badrelmers
+
+## 0046 (27-Dec-2026): sandbox-safe bootstrap trace — the GPU child's last words
+
+**What the 2409 diagnostics said.** The crashpad dump is the BROWSER's
+deliberate FATAL (`0x80000003` at `gpu_data_manager_impl_private.cc(440)`
+"GPU process isn't usable. Goodbye." — the literal string is on the
+exception thread's stack, and MiscInfo says pid 2768 = the browser whose
+vxl we have). It is NOT the GPU child's crash. loggg shows the GPU child
+died 9 times: `0xC0000005` ×7 and `0xC00000FD` ×2. And the three vxl
+files are browser (2768), crashpad-handler (6272), and
+utility/NetworkService (1208) — all correctly at version 1.2.3.2409.
+**The GPU child still writes no vxl at all, and crashpad captures none of
+its crashes either.** Every round from 0033 to 0044 ends at the same
+blind spot: the child dies somewhere before or inside the first log
+write, and no artifact records where.
+
+**The 0046 fix: record the child's boot with the one I/O path the
+sandbox cannot break.** New `KexDll/bootlog.c` writes a plain-ASCII trace
+file `%LOCALAPPDATA%\VxKex\Bootstrap\kexboot-<pid>.txt` for every
+KexDll-loaded process:
+
+- The file is created with **`KexNtCreateFile`** (a new direct-syscall
+  stub added to `syscal32.c` + `syscal64.asm`, service 0x52/0x52) and
+  written with the existing **`KexNtWriteFile`** raw syscall — never a
+  call through the two ntdll exports the Chromium sandbox hot-patches,
+  and no section mapping, no `Ldr*`, no `g_originals` dance. If the
+  child's ntdll stubs are patched, the raw syscall still works: the
+  kernel does not know or care about user-mode hooks.
+- The directory is created with `KexRtlCreateDirectoryRecursive` — the
+  same plain-`NtCreateFile` code the 0042 LOCALAPPDATA fallback already
+  used successfully in these very sandboxed children.
+- `DllMain` drops a line at each stage: entry (with the DLL reason code),
+  after `KexDataInitialize`, before and after
+  `KexOpenVxlLogForCurrentApplication` — the exact call inside which the
+  child has been dying since 0033. If the file stops between the last two
+  lines, we finally know the death is inside the vxl open; if it stops
+  earlier, the killer is KexDataInitialize; if there is no file at all,
+  the child never reached KexDll at all (and the hunt moves to the
+  loader/parent side).
+
+**Why this is finally decisive.** Every earlier artifact came from
+either the browser (which survives) or fully-privileged children. The
+GPU child is the one process that crashes, and until now it produced
+literally zero bytes of evidence. `kexboot-<pid>.txt` is written by
+syscalls the sandbox cannot intercept at user mode, in a directory the
+sandbox permits, before anything else in KexDll can fail. The next
+round's file list will contain one line of English prose per stage per
+child — enough to put the crash between two named steps.
+
+Implementation notes:
+- `KexpBootTrace` costs two syscalls per line (EOF query + write) and
+  allocates nothing; it is deliberately fire-and-forget: a failed open is
+  remembered and never retried, and a failed write is ignored.
+- `NtQueryInformationFile` (for the append offset) is intentionally the
+  plain ntdll export: it is not one of the two stubs the Chrome sandbox
+  replaces, so it is safe at loader time.
+- The trace file is ASCII with CRLF line endings, one file per process
+  (name includes the PID), starting with a
+  "VxKex 1.2.3.2410 bootstrap trace (0046)" banner.
+- Only unpatched-paths are used for the directory creation
+  (`KexRtlCreateDirectoryRecursive` on LOCALAPPDATA — proven by 0042).
+
+Version 2410.
+
+Files changed: `KexDll/bootlog.c` (new),
+`KexDll/syscal32.c`, `KexDll/syscal64.asm`
+(new `KexNtCreateFile` direct-syscall stub),
+`00-Common Headers/KexDll.h` (its declaration),
+`KexDll/kexdllp.h` (`KexpBootTrace`),
+`KexDll/dllmain.c` (four trace points),
+`KexDll/KexDll.vcxproj`, `KexDll/KexDll.vcxproj.filters`
+(build bootlog.c),
+`01-Development Utilities/vautogen/vautogen.ini`,
+`00-Common Headers/vautogen.h` (2410),
+`_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
+
+by badrelmers

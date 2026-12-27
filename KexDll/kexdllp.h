@@ -152,6 +152,14 @@ VOID NTAPI KexDllNotificationCallback(
 	IN	PVOID						Context);
 
 //
+// bootlog.c (0046)
+//
+
+VOID KexpBootTrace(
+	IN	PCSTR		Message,
+	IN	NTSTATUS	Status OPTIONAL);
+
+//
 // dllpath.c
 //
 

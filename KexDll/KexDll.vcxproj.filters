@@ -158,6 +158,9 @@
     <ClCompile Include="ashdetec.c">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="bootlog.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="rtlsec.c">
       <Filter>Source Files</Filter>
     </ClCompile>

@@ -15,6 +15,7 @@ ENDM
 
 GENERATE_SYSCALL KexNtQuerySystemTime,							0057h
 GENERATE_SYSCALL KexNtCreateUserProcess,						00AAh
+GENERATE_SYSCALL KexNtCreateFile,								0052h
 GENERATE_SYSCALL KexNtProtectVirtualMemory,						004Dh
 GENERATE_SYSCALL KexNtAllocateVirtualMemory,					0015h
 GENERATE_SYSCALL KexNtQueryVirtualMemory,						0020h
