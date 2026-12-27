@@ -18,6 +18,48 @@
 //     vxiiduu              15-Oct-2022  Convert to v2 format.
 //     vxiiduu              12-Nov-2022  Convert to v3 + native API
 //     vxiiduu              08-Jan-2023  Set compressed attribute on vxl files
+//     badrelmers          27-Dec-2026  0044: sandbox-escaped section mapping.
+//                                          The Chromium sandbox (Chrome 110
+//                                          GPU child processes, most notably)
+//                                          hot-patches ntdll!NtMapViewOfSection
+//                                          and ntdll!NtUnmapViewOfSection in
+//                                          the suspended child process before
+//                                          it ever runs, replacing the first
+//                                          bytes of each syscall stub with a
+//                                          jump into the sandbox thunk buffer.
+//                                          VxKex opens its vxl log from
+//                                          KexDll DllMain - loader time - so
+//                                          the NtMapViewOfSection call in
+//                                          this file was the first call into
+//                                          the patched stub, and the sandbox
+//                                          thunk's dispatcher needs the
+//                                          child-side IPC shared memory which
+//                                          does not exist until the sandbox
+//                                          target services initialize inside
+//                                          chrome_elf - far later. The child
+//                                          died with 0xC0000005 within ~100ms,
+//                                          before writing a single byte of
+//                                          vxl (which is why every sandboxed
+//                                          child of Chrome was a blind spot:
+//                                          no vxl, no crashpad dump). The fix
+//                                          detects the hot-patch (the stub no
+//                                          longer begins with the classic
+//                                          'mov eax, imm32' prologue) and
+//                                          calls through the sandbox's own
+//                                          saved ORIGINAL stub bytes instead:
+//                                          the broker writes g_originals[]
+//                                          into the child before resume, and
+//                                          g_originals[0] (Map View) /
+//                                          g_originals[1] (Unmap View) point
+//                                          at thunk entries whose first bytes
+//                                          are the unmodified 'mov eax,
+//                                          syscallid; mov edx, ...' prologue.
+//                                          Calling that address performs the
+//                                          real syscall directly, bypassing
+//                                          both the sandbox jump and any
+//                                          sandbox policy (which is fine:
+//                                          the vxl log is our own file in
+//                                          our own log directory).
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -25,6 +67,134 @@
 #include "kexdllp.h"
 
 STATIC CONST CHAR VXLL_MAGIC[] = {'V','X','L','L'};
+
+//
+// 0044: the Chromium sandbox writes this symbol into every sandboxed child
+// process it creates (sandbox InterceptionManager::PatchNtdll writes the
+// table with TransferVariable before the initial thread is resumed). Entry
+// 0 is NtMapViewOfSection, entry 1 is NtUnmapViewOfSection; each entry
+// points at a thunk in the child's own address space whose first bytes are
+// the ORIGINAL ntdll syscall stub prologue. The declaration mirrors the
+// sandbox's own "SANDBOX_INTERCEPT OriginalFunctions g_originals" without
+// needing any sandbox header: it is a plain array of pointers.
+//
+// The name is looked up dynamically (GetModuleHandle + GetProcAddress) so
+// that non-Chromium processes never touch this path, and a failure to find
+// it simply means "not a sandboxed child" - the normal ntdll path is used.
+//
+
+#define KEXP_SANDBOX_MAP_VIEW_INDEX          0
+#define KEXP_SANDBOX_UNMAP_VIEW_INDEX        1
+#define KEXP_SANDBOX_MAX_ORIGINALS           8
+
+//
+// 0044: does the ntdll syscall stub at the given address still begin with
+// the classic Windows 7 x86 prologue 'mov eax, imm32' (B8 xx xx xx xx)?
+// The sandbox's PerformPatch replaces exactly those first bytes with a
+// 'jmp rel32' (E9) or 'mov eax, jmpaddr' variant, so anything other than
+// B8 at byte 0 means the stub was tampered with and must not be called
+// before the sandbox target services are up.
+//
+
+STATIC BOOLEAN KexpIsNtdllStubPatched(IN PCVOID StubAddress)
+{
+	CONST PBYTE Bytes = (CONST PBYTE) StubAddress;
+
+	if (Bytes == NULL) {
+		return FALSE;
+	}
+
+	//
+	// Classic x86 ntdll syscall stub: B8 id32 (mov eax, service id).
+	// The 64-bit stub uses the same first byte for 'mov eax' before the
+	// syscall instruction, so the check holds on both architectures.
+	//
+
+	return Bytes[0] != 0xB8;
+}
+
+//
+// 0044: fetch the sandbox-saved original stub for a sandbox interception
+// table index, if this process is a Chromium sandboxed child and the table
+// was written. Returns NULL when the process is not sandboxed, the symbol
+// was not found, or the entry is empty - in which case the caller uses the
+// normal (unpatched) ntdll path.
+//
+
+STATIC PCVOID KexpGetSandboxOriginalStub(IN ULONG Index)
+{
+	PCVOID (CDECL * GetProcAddressPtr)(HMODULE, LPCSTR);
+	HMODULE Kernel32Module;
+	HMODULE NtdllModule;
+	PVOID (NTAPI * Table)[KEXP_SANDBOX_MAX_ORIGINALS];
+
+	Kernel32Module = GetModuleHandle(L"kernel32.dll");
+	if (Kernel32Module == NULL) {
+		return NULL;
+	}
+
+	GetProcAddressPtr = (PCVOID (CDECL *)(HMODULE, LPCSTR))
+		GetProcAddress(Kernel32Module, "GetProcAddress");
+
+	if (GetProcAddressPtr == NULL) {
+		return NULL;
+	}
+
+	NtdllModule = GetModuleHandle(L"ntdll.dll");
+	if (NtdllModule == NULL) {
+		return NULL;
+	}
+
+	Table = (PVOID (NTAPI *)[KEXP_SANDBOX_MAX_ORIGINALS])
+		GetProcAddressPtr(NtdllModule, "g_originals");
+
+	if (Table == NULL || Index >= KEXP_SANDBOX_MAX_ORIGINALS) {
+		return NULL;
+	}
+
+	return (*Table)[Index];
+}
+
+//
+// 0044: call NtMapViewOfSection through whichever route is safe at loader
+// time. In a Chromium sandboxed child the real ntdll stub is hot-patched
+// with a jump into the sandbox thunk, whose dispatcher requires the
+// child-side IPC state that only exists after chrome_elf initializes - so
+// calling it from KexDll DllMain kills the process with 0xC0000005 before
+// any log byte is written. When the patch is detected, call the sandbox's
+// own saved original stub instead (it performs the raw syscall); otherwise
+// call the normal export.
+//
+
+#define KexpMapViewOfSection( \
+	SectionHandle, ProcessHandle, BaseAddress, ZeroBits, CommitSize, \
+	SectionOffset, ViewSize, InheritDisposition, AllocationType, \
+	Win32Protect) \
+	(KexpIsNtdllStubPatched((PCVOID) &NtMapViewOfSection) ? \
+		((NTSTATUS (NTAPI *)( \
+			HANDLE, HANDLE, PPVOID, ULONG_PTR, SIZE_T, \
+			PLARGE_INTEGER, PSIZE_T, ULONG, ULONG, ULONG)) \
+			KexpGetSandboxOriginalStub(KEXP_SANDBOX_MAP_VIEW_INDEX)) ( \
+			SectionHandle, ProcessHandle, BaseAddress, ZeroBits, \
+			CommitSize, SectionOffset, ViewSize, InheritDisposition, \
+			AllocationType, Win32Protect) : \
+		NtMapViewOfSection( \
+			SectionHandle, ProcessHandle, BaseAddress, ZeroBits, \
+			CommitSize, SectionOffset, ViewSize, InheritDisposition, \
+			AllocationType, Win32Protect))
+
+//
+// 0044: same escape for NtUnmapViewOfSection (used by VxlCloseLog and the
+// error paths of VxlOpenLog; the sandbox patches it with the same technique
+// and it is equally unsafe at loader time).
+//
+
+#define KexpUnmapViewOfSection(ProcessHandle, BaseAddress) \
+	(KexpIsNtdllStubPatched((PCVOID) &NtUnmapViewOfSection) ? \
+		((NTSTATUS (NTAPI *)(HANDLE, PVOID)) \
+			KexpGetSandboxOriginalStub(KEXP_SANDBOX_UNMAP_VIEW_INDEX)) ( \
+			ProcessHandle, BaseAddress) : \
+		NtUnmapViewOfSection(ProcessHandle, BaseAddress))
 
 //
 // Open a log file.
@@ -239,7 +409,13 @@ NTSTATUS NTAPI VxlOpenLog(
 			ViewSize = sizeof(VXLLOGFILEHEADER);
 		}
 
-		Status = NtMapViewOfSection(
+		//
+		// 0044: routed through KexpMapViewOfSection, which bypasses the
+		// Chromium sandbox hot-patch in sandboxed children (see the comment
+		// block at the top of this file).
+		//
+
+		Status = KexpMapViewOfSection(
 			SectionHandle,
 			NtCurrentProcess(),
 			&Context->MappedSection,
@@ -368,7 +544,8 @@ NTSTATUS NTAPI VxlCloseLog(
 		}
 
 		if (Context->MappedSection) {
-			NtUnmapViewOfSection(NtCurrentProcess(), Context->MappedSection);
+			// 0044: routed through KexpUnmapViewOfSection (sandbox escape).
+			KexpUnmapViewOfSection(NtCurrentProcess(), Context->MappedSection);
 		}
 
 		SafeClose(Context->FileHandle);
