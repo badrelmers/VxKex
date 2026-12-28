@@ -1351,7 +1351,10 @@
 #pragma comment(linker, "/EXPORT:WritePrivateProfileStringW=kernel32.WritePrivateProfileStringW")
 #pragma comment(linker, "/EXPORT:WritePrivateProfileStructA=kernel32.WritePrivateProfileStructA")
 #pragma comment(linker, "/EXPORT:WritePrivateProfileStructW=kernel32.WritePrivateProfileStructW")
-#pragma comment(linker, "/EXPORT:WriteProcessMemory=kernel32.WriteProcessMemory")
+// 0049: interposed in process.c (Ext_WriteProcessMemory) - see kxbase.def
+// (a linker forwarder is invisible to import binding - the loader would
+// bind imports straight to the real kernel32 and the interposition would
+// never run, exactly like the kxadvapi CreateProcessAsUserW case in 0040)
 #pragma comment(linker, "/EXPORT:WriteProfileSectionA=kernel32.WriteProfileSectionA")
 #pragma comment(linker, "/EXPORT:WriteProfileSectionW=kernel32.WriteProfileSectionW")
 #pragma comment(linker, "/EXPORT:WriteProfileStringA=kernel32.WriteProfileStringA")

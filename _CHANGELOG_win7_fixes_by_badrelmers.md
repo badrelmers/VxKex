@@ -3123,3 +3123,115 @@ Files changed: `KexDll/bootlog.c` (location + gating + banner),
 `_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
 
 by badrelmers
+
+## 0049 (29-Dec-2026): the Chrome x32 sandboxed-child crash root-caused from the cdb/NtTrace capture — the 16-byte thunk truncation repaired at the write side
+
+**What the 2412 capture said.** The user ran the exact debugging session
+0048 asked for: `cdb -o -g -hd` with second-chance exception filters
+(26 child AV dumps + one illegal-instruction dump), plus a 52-minute
+NtTrace run with per-process vxl logs. Both captures tell one story:
+
+1. **Every sandboxed child dies at the same instruction.** 23 of 24
+   second-chance AVs land at addresses ending in `0x9B` — the same
+   RVA in every child (ASLR moves the page, not the offset) —
+   *reading address 0xFFFFFFFF*. The faulting code lives in a page
+   that belongs to no module: it is the Chromium sandbox's thunk
+   table, which the broker allocates inside the child.
+2. **The faulting instruction is a corrupted syscall stub copy.**
+   Disassembly of the dump memory around the fault shows, in every
+   child:
+   ```
+   mov eax, <syscall id>          ; e.g. 0x30 = NtOpenFile (Win7 WoW64)
+   xor ecx, ecx
+   lea edx, [esp+4]
+   call dword ptr fs:[0x846000C0] ; <-- FAULT. should be fs:[0xC0]
+   ```
+   A real Win7 x86 WoW64 stub is **24 bytes**; the copied one was cut
+   at **16** (only `C0 00` of the `C0 00 00 00` displacement was
+   copied — the two following bytes are heap garbage). The FS segment
+   limit violation surfaces as AV-read-0xFFFFFFFF. This is exactly the
+   habr/Blaukovitch bug (ServiceResolverThunk reads
+   `sizeof(ServiceEntryWow64)` = 16 bytes — correct for Win10 WoW64
+   stubs, fatal for Win7's 24-byte ones).
+3. **The children die inside LdrInitializeThunk** — calling the first
+   intercepted ntdll function while the 32-bit loader loads the first
+   DLLs. No child ever maps kernel32, let alone KexDll — which is why
+   every child-side instrumentation of 0042-0048 (vxl fallback,
+   g_originals escape, bootstrap traces) was structurally blind: no
+   VxKex code ever runs in a sandboxed child.
+4. **The terminal browser crash is the same "GPU process isn't
+   usable. Goodbye." IMMEDIATE_CRASH** already identified in 0033:
+   `int3` at chrome.dll+0x4e0931 followed by `ud2` at +0x4e0932.
+   Without a debugger the int3 fires (0x80000003, the crashpad dumps
+   of earlier rounds); under cdb the int3 was swallowed and the ud2
+   one byte later raised **0xC000001D at +0x4e0932** — the user's
+   APPCRASH popup. Same crash site, one byte later.
+5. **Why 0033 never worked, finally provable.** The NtTrace capture
+   shows the broker's stub reads *do* go through kxbase
+   (`Ext_ReadProcessMemory` runs twice per intercepted function —
+   454 widened 32-byte reads for 227 thunks) but its signature check
+   looked for the `ret` at offsets 16/17, where a real Win7 stub has
+   `00 00` (the ret is at offset 21), so it silently fell through.
+   Worse: even a fixed check could not have helped — the broker
+   `memcpy`s exactly 16 bytes into the 24-byte "original" slot of the
+   thunk no matter what the read returns. A read-side interposition
+   is arithmetically incapable of fixing this.
+
+**The fix (write side).** `WriteProcessMemory` was a pure linker
+forwarder in kxbase (`forwards.c`), so the broker's writes never
+passed through VxKex — imports bind straight through forwarders (the
+same lesson as 0040's kxadvapi case). 0049 replaces the forwarder
+with a real interposition, `Ext_WriteProcessMemory` (`process.c`,
+exported via `kxbase.def`):
+
+- Detects the broker's 12-byte stub patch write
+  (`b8 <id> ba <ptr> ff e2` — `mov eax,id; mov edx,thunk+24; jmp edx`,
+  the exact shape `ServiceResolverThunk::PerformPatch` builds).
+- At that moment the child's real stub at `BaseAddress` is still
+  byte-for-byte original (this very write is what overwrites it), and
+  the patch buffer names the thunk (`mov edx` operand = thunk+24).
+- Reads the real 24-byte stub, validates the full Win7 signature and
+  that its syscall id matches the patch, then writes the real 24
+  bytes over the thunk's truncated "original" slot before letting the
+  patch write proceed. The thunk pages are PAGE_EXECUTE_READWRITE at
+  this point (the broker locks them read-only only after all
+  interceptions are installed), and the write is stateless —
+  everything needed (stub address, thunk address, syscall id) is in
+  the one call.
+- Non-Chromium processes, non-12-byte writes and any shape that fails
+  the double validation pass straight through untouched.
+
+The child now executes a byte-exact copy of its own real stub when
+the interceptor calls the original, and the first intercepted syscall
+(NtOpenFile for the loader's DLL opens) succeeds.
+
+`Ext_ReadProcessMemory` (0033) stays as a diagnostic — its signature
+check is fixed to the real Win7 stub shape (mov eax/xor ecx/lea
+edx/call fs:[C0]/add esp,4/ret at offset 21) so it finally logs every
+widened read; the comment no longer claims the widening fixes
+anything.
+
+Also in this round: the KxBase build marker text finally says "patch
+0049" (it had said 0038 since that patch introduced it — the version
+number was current, the text was not).
+
+**Expected behavior after 2413.** Sandbox children (GPU, renderer,
+StorageService) should survive their first intercepted syscall,
+initialize KexDll (child vxl files and bootstrap traces should appear
+for the first time), and run Chrome code. If anything still fails,
+the children now leave evidence — send the new child vxl files.
+
+**Version 2413.** `vautogen.ini` BuildNumber 2412 → 2413,
+`vautogen.h` regenerated (`KEX_VERSION_DW 0x8000096d`, FV/STR
+1,2,3,2413).
+
+Files changed: `01-Extended DLLs/KxBase/process.c`
+(Ext_WriteProcessMemory + fixed 0033 signature check),
+`01-Extended DLLs/KxBase/kxbase.def` (WriteProcessMemory export),
+`01-Extended DLLs/KxBase/forwards.c` (forwarder removed),
+`01-Extended DLLs/KxBase/dllmain.c` (marker text),
+`01-Development Utilities/vautogen/vautogen.ini` (2413),
+`00-Common Headers/vautogen.h` (2413),
+`_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
+
+by badrelmers

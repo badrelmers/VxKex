@@ -229,15 +229,16 @@ KXBASEAPI BOOL WINAPI Ext_ReadProcessMemory(
 	//
 	// When a Chromium broker reads exactly 16 bytes from a location
 	// that looks like an x86 Windows 7 ntdll syscall stub, the read
-	// is widened to 32 bytes into a local buffer (Blaukovitch's
-	// fix: expand the stack, read double, memcpy double) and the
-	// caller's 16 bytes are filled from the START of the real stub,
-	// with the stub's full tail preserved in the extra bytes the
-	// caller did not ask for - the broker's own memcpy copies what
-	// its code asks for; the widening matters because the REAL fix
-	// upstream is the 32-byte copy, and this interposition also
-	// logs the event so the VxKex log finally shows the sandbox
-	// read which kills every x86 child.
+	// is widened to 32 bytes into a local buffer (so the log entry
+	// can name the syscall) and the caller's 16 bytes are filled
+	// from the start of the real stub. NOTE (0049): this read-side
+	// interposition cannot fix the truncation by itself - the
+	// broker's own code memcpy's exactly 16 bytes into the 24-byte
+	// "original" slot of the child's thunk no matter what this
+	// function returns. The actual repair is done on the write
+	// side, in Ext_WriteProcessMemory below; this interposition is
+	// kept as a diagnostic so the vxl names every sandbox stub
+	// read (the widened read also verifies the full stub shape).
 	//
 	// This function is only reached on x86 builds (the x64 stubs
 	// are 12-16 bytes and never hit the truncation; the interpose
@@ -261,18 +262,28 @@ KXBASEAPI BOOL WINAPI Ext_ReadProcessMemory(
 
 		if (NT_SUCCESS(Status)) {
 			//
-			// The Win7 x86 stub signature: B8 xx000000 (mov eax,
-			// syscall id) or B8 00000030-style short stubs begin
-			// with B8; the truncated-tail signature (the stub's
-			// ret at +0x12, i.e. C2 in the byte right after the
-			// caller's 16-byte window) distinguishes a real 21-byte
-			// stub from a 12-byte Win10-style stub (whose C2 sits
-			// INSIDE the 16-byte window).
+			// The Win7 x86 WoW64 stub signature (24 bytes total):
+			//   b8 <id>             mov eax, <syscall id>
+			//   33 c9               xor ecx, ecx
+			//   8d 54 24 04         lea edx, [esp+4]
+			//   64 ff 15 c0000000   call fs:[C0]
+			//   83 c4 04            add esp, 4
+			//   c2 <n>              ret <param bytes>
+			//
+			// 0049: the old check looked for the ret (C2) at offsets
+			// 16/17, but a real Win7 stub has 00 00 there (the last
+			// two bytes of the call displacement); its ret sits at
+			// offset 21. The old check could never match, which is
+			// why this interposition appeared dead even though the
+			// nttrace capture shows it being called twice for every
+			// intercepted syscall.
 			//
 
-			if (Wide[0] == 0xB8 &&
-				(Wide[16] == 0xC2 || Wide[16] == 0xC3 ||
-				 Wide[17] == 0xC2 || Wide[17] == 0xC3)) {
+			if (Wide[0] == 0xB8 && Wide[5] == 0x33 && Wide[6] == 0xC9 &&
+				Wide[7] == 0x8D && Wide[8] == 0x54 && Wide[9] == 0x24 &&
+				Wide[10] == 0x04 && Wide[11] == 0x64 && Wide[12] == 0xFF &&
+				Wide[13] == 0x15 && Wide[18] == 0x83 && Wide[19] == 0xC4 &&
+				Wide[20] == 0x04 && Wide[21] == 0xC2) {
 
 				KexLogInformationEvent(
 					L"ReadProcessMemory(16) from a Windows 7 x86 "
@@ -299,6 +310,148 @@ KXBASEAPI BOOL WINAPI Ext_ReadProcessMemory(
 		Buffer,
 		Size,
 		NumberOfBytesRead);
+
+	return Success;
+}
+
+KXBASEAPI BOOL WINAPI Ext_WriteProcessMemory(
+	IN	HANDLE		ProcessHandle,
+	IN	LPVOID		BaseAddress,
+	IN	LPCVOID	Buffer,
+	IN	SIZE_T		Size,
+	OUT	SIZE_T		*NumberOfBytesWritten OPTIONAL)
+{
+	BOOL Success;
+
+	//
+	// APPSPECIFICHACK (0049, x86 only): repair the Chromium sandbox's
+	// truncated "original stub" copies inside its child processes.
+	//
+	// For every ntdll function it intercepts, the Chromium sandbox
+	// broker (sandbox/win/src/service_resolver_32.cc,
+	// ServiceResolverThunk::Setup/PerformPatch, called from
+	// InterceptionManager::PatchNtdll while the child is still
+	// suspended):
+	//
+	//   1. reads 16 bytes of the child's real ntdll syscall stub
+	//      (sizeof(ServiceEntryWow64) - the size of a Windows 10
+	//      WoW64 stub, which is what the code was written for),
+	//   2. memcpy's those 16 bytes into the 24-byte "original" slot
+	//      of a thunk it allocates inside the child (the slot is
+	//      sized for the 24-byte Windows Vista/7 WoW64 stub), the
+	//      remaining 8 bytes being uninitialized heap bytes,
+	//   3. writes the thunk (54 bytes) into the child, and
+	//   4. overwrites the first 12 bytes of the child's real stub
+	//      with:  b8 <id>  mov eax, <syscall id>
+	//              ba <ptr> mov edx, <thunk + 24>   (the internal
+	//                                        thunk, which forwards
+	//                                        to the interceptor)
+	//              ff e2    jmp edx
+	//
+	// A Windows 7 x86 WoW64 stub is 24 bytes (mov eax,id; xor ecx,ecx;
+	// lea edx,[esp+4]; call fs:[C0]; add esp,4; ret N), so the saved
+	// copy in the thunk is cut mid-instruction: the "call fs:[C0]"
+	// loses the high half of its displacement and absorbs two bytes
+	// of heap garbage instead. The first time the child calls any
+	// intercepted ntdll function - which happens inside the 32-bit
+	// loader (LdrInitializeThunk), while loading the first DLLs,
+	// long before kernel32 or KexDll are mapped - the sandbox
+	// interceptor calls the "original" through this truncated copy
+	// and the child dies instantly:
+	//   access violation, read of 0xFFFFFFFF (an FS segment limit
+	//   violation), at a faulting address ending in 0x9B (the
+	//   corrupted call), exit code 0xC0000005.
+	// Every sandboxed child (GPU, renderer, StorageService) dies
+	// this way before executing a single instruction of its own,
+	// and after nine failed GPU launches the browser kills itself
+	// with the deliberate IMMEDIATE_CRASH in
+	// gpu_data_manager_impl_private.cc ("GPU process isn't usable.
+	// Goodbye.") - the int3/ud2 pair at chrome.dll+0x4e0931/2.
+	//
+	// Why the repair happens here (on the 12-byte patch write) and
+	// not on the read side: the broker's own memcpy copies exactly
+	// 16 bytes into the 24-byte slot no matter what
+	// ReadProcessMemory returns, so no read-side interposition can
+	// ever fix the thunk. But when the broker writes the 12-byte
+	// stub patch, the child's real stub at BaseAddress is still
+	// byte-for-byte original (this very call is what overwrites
+	// it), and the patch buffer itself names the thunk (the mov edx
+	// operand points at the internal thunk, i.e. thunk+24). So we
+	// read the real 24-byte stub, validate its shape and its
+	// syscall id against the patch, and copy the real stub over the
+	// thunk's truncated "original" slot before letting the patch
+	// write proceed. The child then executes a byte-exact copy of
+	// its own real stub when the interceptor calls the original.
+	// The thunk pages are PAGE_EXECUTE_READWRITE at this point (the
+	// broker locks them read-only only after all interceptions are
+	// installed).
+	//
+
+#ifdef _M_IX86
+	if (!KexData->IfeoParameters.DisableAppSpecific &&
+		(KexData->Flags & KEXDATA_FLAG_CHROMIUM) &&
+		Size == 12) {
+
+		UCHAR Patch[12];
+		UCHAR OriginalStub[24];
+		SIZE_T BytesRead;
+		ULONG SyscallId;
+		ULONG InternalThunkAddress;
+
+		CopyMemory(Patch, Buffer, sizeof(Patch));
+
+		if (Patch[0] == 0xB8 && Patch[5] == 0xBA &&
+			Patch[10] == 0xFF && Patch[11] == 0xE2) {
+
+			SyscallId = *((PULONG) (Patch + 1));
+			InternalThunkAddress = *((PULONG) (Patch + 6));
+
+			if (ReadProcessMemory(
+					ProcessHandle,
+					BaseAddress,
+					OriginalStub,
+					sizeof(OriginalStub),
+					&BytesRead) &&
+				BytesRead == sizeof(OriginalStub) &&
+				OriginalStub[0] == 0xB8 &&
+				*((PULONG) (OriginalStub + 1)) == SyscallId &&
+				OriginalStub[5] == 0x33 && OriginalStub[6] == 0xC9 &&
+				OriginalStub[7] == 0x8D && OriginalStub[8] == 0x54 &&
+				OriginalStub[9] == 0x24 && OriginalStub[10] == 0x04 &&
+				OriginalStub[11] == 0x64 && OriginalStub[12] == 0xFF &&
+				OriginalStub[13] == 0x15 && OriginalStub[18] == 0x83 &&
+				OriginalStub[19] == 0xC4 && OriginalStub[20] == 0x04 &&
+				OriginalStub[21] == 0xC2) {
+
+				SIZE_T BytesWritten;
+
+				Success = WriteProcessMemory(
+					ProcessHandle,
+					(LPVOID) (InternalThunkAddress - 24),
+					OriginalStub,
+					sizeof(OriginalStub),
+					&BytesWritten);
+
+				KexLogInformationEvent(
+					L"Chromium sandbox thunk repaired: the saved copy of "
+					L"ntdll syscall 0x%x at thunk 0x%p was truncated to 16 "
+					L"bytes by the sandbox broker; the full 24-byte "
+					L"Windows 7 stub (ret 0x%x) was restored%ws.",
+					SyscallId,
+					(PVOID) (InternalThunkAddress - 24),
+					(ULONG) *((PUSHORT) (OriginalStub + 22)),
+					Success ? L"" : L" (repair write failed)");
+			}
+		}
+	}
+#endif
+
+	Success = WriteProcessMemory(
+		ProcessHandle,
+		BaseAddress,
+		Buffer,
+		Size,
+		NumberOfBytesWritten);
 
 	return Success;
 }

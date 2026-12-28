@@ -108,6 +108,7 @@ EXPORTS
         GetProcessMitigationPolicy
         IsProcessInJob                                          = Ext_IsProcessInJob
         ReadProcessMemory                                         = Ext_ReadProcessMemory
+        WriteProcessMemory                                        = Ext_WriteProcessMemory
         UpdateProcThreadAttribute                       = Ext_UpdateProcThreadAttribute
         CreateProcessA                                                  = Ext_CreateProcessA
         CreateProcessW                                                  = Ext_CreateProcessW

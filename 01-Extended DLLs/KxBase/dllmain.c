@@ -105,9 +105,9 @@ BOOL WINAPI DllMain(
 
 			if (GetModuleFileNameW((HMODULE) DllBase, DllPath, ARRAYSIZE(DllPath)) != 0) {
 				KexLogInformationEvent(
-					L"KxBase build marker: VxKex %hs + win7-fixes patch 0038 "
-					L"(joblist.c Ext_CreateProcessAsUserW: failure logging and "
-					L"plain-STARTUPINFO retry). Full path to the DLL: %ws.",
+					L"KxBase build marker: VxKex %hs + win7-fixes patch 0049 "
+					L"(process.c Ext_WriteProcessMemory: the Chromium sandbox "
+					L"thunk repair). Full path to the DLL: %ws.",
 					KEX_VERSION_STR,
 					DllPath);
 			}
