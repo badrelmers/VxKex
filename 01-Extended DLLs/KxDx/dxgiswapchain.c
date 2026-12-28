@@ -41,6 +41,16 @@
 // Revision History:
 //
 //     badrelmers              22-Dec-2026  Initial creation.
+//     badrelmers              29-Dec-2026  0052: alpha-blended swap chain
+//                                          requests from Chromium are
+//                                          rejected (DXGI_ERROR_INVALID_CALL)
+//                                          like real DXGI 1.2 does, so
+//                                          Chromium's popup surfaces fall
+//                                          back to the alpha-correct
+//                                          software path instead of
+//                                          presenting premultiplied content
+//                                          with alpha ignored (the black
+//                                          border around every menu).
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -596,6 +606,62 @@ HRESULT KxDxCreateSwapChainForHwndOnLegacyFactory(
         }
 
         *SwapChain = NULL;
+
+        //
+        // APPSPECIFICHACK (0052, Chromium only): reject alpha-blended swap
+        // chains, exactly like the real DXGI 1.2 runtime does on Windows 8+.
+        //
+        // Chromium's GPU process composites menu popups (and other layered
+        // UI - tooltips, omnibox dropdowns) with per-pixel transparency: on
+        // a real Windows 10 it binds them through DirectComposition with a
+        // CreateSwapChainForComposition swap chain. KxDx serves no
+        // DirectComposition (dcomp.c answers E_NOINTERFACE), so Chromium
+        // falls back to requesting an alpha-blended swap chain for the
+        // popup's HWND. On real Windows that request FAILS - the DXGI
+        // runtime answers DXGI_ERROR_INVALID_CALL for any
+        // CreateSwapChainForHwnd with an alpha-blended AlphaMode ("alpha
+        // blended swapchains must be created with
+        // CreateSwapChainForComposition") - and Chromium then falls back
+        // again, to its alpha-correct software path (the popup is painted
+        // into a layered window with UpdateLayeredWindow, which honors
+        // per-pixel alpha).
+        //
+        // The legacy translation below instead SUCCEEDED: a Blt-model
+        // swap chain presents the premultiplied buffer with alpha ignored,
+        // so every pixel which should be transparent (the rounded corners
+        // and the drop shadow around a menu) came out opaque black - the
+        // "black ugly border" around every menu of Chrome 159 x32 with the
+        // GPU enabled (chrome --disable-gpu avoided the whole GPU popup
+        // path, which is why the border disappeared there). Rejecting the
+        // request like real DXGI does sends Chromium down its software
+        // popup path, which paints the menus correctly, while the opaque
+        // main-window swap chains (AlphaMode UNSPECIFIED/IGNORE) keep
+        // their GPU presentation.
+        //
+        // The rejection is gated on the Chromium detection (and can be
+        // disabled with DisableAppSpecific) because the other applications
+        // this fork serves (Zed/gpui, NoteCraft, rscode) were tuned against
+        // the permissive behavior of the 0015 translation.
+        //
+
+        if (!KexData->IfeoParameters.DisableAppSpecific &&
+                (KexData->Flags & KEXDATA_FLAG_CHROMIUM) &&
+                (Desc->AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED ||
+                 Desc->AlphaMode == DXGI_ALPHA_MODE_STRAIGHT)) {
+
+                KexLogInformationEvent(
+                        L"Rejected alpha-blended swap chain for window 0x%p "
+                        L"(alpha mode %lu), matching the real DXGI 1.2 "
+                        L"behavior (CreateSwapChainForHwnd fails these "
+                        L"requests on Windows 8+; alpha blended swap chains "
+                        L"require DirectComposition, which Windows 7 does "
+                        L"not have). The caller is expected to fall back to "
+                        L"its alpha-correct popup path.",
+                        Window,
+                        (ULONG) Desc->AlphaMode);
+
+                return DXGI_ERROR_INVALID_CALL;
+        }
 
         //
         // The legacy description is zeroed before any field is written.

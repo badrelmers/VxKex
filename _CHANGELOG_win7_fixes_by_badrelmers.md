@@ -3376,3 +3376,74 @@ Files changed: `KexDll/kexdata.c` (KexpResolveDefaultLogDir + call),
 `_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
 
 by badrelmers
+
+## 0052 (29-Dec-2026): Chrome 159 x32 menu popups have a black border with the GPU enabled — alpha-blended swap chain requests are now rejected like real DXGI does
+
+**What the user reported.** Chrome 159 x32 runs, but every menu has a
+"black ugly border" around it when the GPU is enabled. With
+`--disable-gpu` the borders disappear and the menus look right. (No
+screenshots arrived with the round, but the description is conclusive on
+its own.)
+
+**Diagnosis.** Chromium composites its menu popups (tooltips, omnibox
+dropdowns - all the layered UI) with per-pixel transparency. The
+intended path on a real Windows 10 is DirectComposition +
+`CreateSwapChainForComposition`. On this stack:
+
+1. `DCompositionCreateDevice*` in KxDx answers `E_NOINTERFACE`
+   (DirectComposition cannot exist on Windows 7), so Chromium falls
+   back to requesting an alpha-blended swap chain
+   (`DXGI_ALPHA_MODE_PREMULTIPLIED`) for the popup's HWND via
+   `CreateSwapChainForHwnd`.
+2. On a real Windows 8/10 that request **fails** — DXGI answers
+   `DXGI_ERROR_INVALID_CALL` for any `CreateSwapChainForHwnd` with an
+   alpha-blended AlphaMode ("alpha blended swapchains must be created
+   with CreateSwapChainForComposition") — and Chromium then falls back
+   again to its alpha-correct software path: the popup is painted into
+   a layered window via `UpdateLayeredWindow`, which honors per-pixel
+   alpha. That software path is exactly what `--disable-gpu` forces,
+   which is why the menus look right with the flag.
+3. The 0015 legacy translation instead **succeeded**: a Blt-model swap
+   chain presents the premultiplied buffer with the alpha channel
+   ignored, so every pixel that should be transparent — the rounded
+   corners and the drop shadow around each menu — came out opaque
+   black. The black border is the menu's own shadow/corner alpha
+   rendered without alpha.
+
+**The fix.** `KxDx/dxgiswapchain.c`
+(`KxDxCreateSwapChainForHwndOnLegacyFactory`): when the caller is a
+detected Chromium process (and DisableAppSpecific is off), an
+alpha-blended swap chain request (`PREMULTIPLIED` or `STRAIGHT`) is
+rejected with `DXGI_ERROR_INVALID_CALL`, logged at information
+severity — exactly what the real DXGI 1.2 runtime does. Chromium then
+takes the same fallback it takes on any DComp-less configuration, and
+the menus are painted with correct transparency. Opaque swap chains
+(`UNSPECIFIED`/`IGNORE` - the main window, the accelerated content)
+keep their GPU presentation; nothing else changes.
+
+The gate is Chromium-only on purpose: the other applications this fork
+serves (Zed/gpui, NoteCraft, rscode) were tuned against the permissive
+0015 behavior, and none of them show the symptom.
+
+**Verification for the next round.** The GPU child's vxl (now collected
+in the one log directory, 0051) already logs every
+`CreateSwapChainForHwnd translation ... alpha mode N` line from 0015.
+After 0052, a rejected popup chain additionally logs `Rejected
+alpha-blended swap chain for window ...`. If the borders persist and
+no rejection line appears, the popups took a different road - send the
+GPU child's vxl and the menu border will be chased from its actual
+path.
+
+**Version 2416.** `vautogen.ini` BuildNumber 2415 → 2416, `vautogen.h`
+regenerated (`KEX_VERSION_DW 0x80000970`, FV/STR 1,2,3,2416).
+
+Files changed: `01-Extended DLLs/KxDx/dxgiswapchain.c` (alpha-blended
+rejection + revision history),
+`01-Development Utilities/vautogen/vautogen.ini` (2416),
+`00-Common Headers/vautogen.h` (2416),
+`_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
+
+**Rebuild: kxdx.dll (both bitnesses).** Retest Chrome 159 x32 with the
+GPU enabled (no flags) and open some menus.
+
+by badrelmers
