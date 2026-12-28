@@ -23,6 +23,19 @@
 //     themes are never scaled per monitor, so the DPI argument has no
 //     observable meaning and is ignored.
 //
+//     0050: the forwarders used to be emitted for the 64-bit build only
+//     ("matching the rest of the kxuser export surface"), which left the
+//     32-bit kxuser with OpenThemeDataForDpi as its ONLY uxtheme export.
+//     A 32-bit Chromium (Chrome 110 x32) delay-loads uxtheme.dll; the
+//     delay-load rewrite (0039) hands it kxuser, and the resolution of
+//     OpenThemeData then fails with STATUS_ENTRY_POINT_NOT_FOUND - the
+//     browser CHECK-crashes on the first native-UI operation that needs
+//     a theme handle (opening a page, opening a menu). The forwarders
+//     are now emitted for both bitnesses, and the two entry points every
+//     themed application resolves first - OpenThemeData and
+//     OpenThemeDataEx - are real functions so they can never fail to
+//     resolve, regardless of how the caller binds them.
+//
 // Author:
 //
 //     badrelmers (24-Dec-2026)
@@ -34,6 +47,9 @@
 // Revision History:
 //
 //     badrelmers              24-Dec-2026  Initial creation.
+//     badrelmers              29-Dec-2026  0050: forwarders for both
+//                                           bitnesses; real OpenThemeData
+//                                           and OpenThemeDataEx.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -94,7 +110,76 @@ HTHEME WINAPI OpenThemeDataForDpi(
         return OpenThemeDataProc(Window, ClassList);
 }
 
-#ifdef _M_X64
+//
+// OpenThemeData and OpenThemeDataEx (uxtheme.dll, Windows XP+). These are
+// the first two uxtheme functions every themed application resolves, and
+// the ones whose resolution failure is fatal for Chromium (the delay-load
+// CHECK in the browser process). They are implemented as real functions -
+// not forwarders - so that the export always exists in the export table
+// of both bitnesses of kxuser and can never fail to resolve, no matter
+// which path the caller uses to bind it (static import, delay import or
+// a runtime GetProcAddress). The real uxtheme.dll is resolved the same
+// way OpenThemeDataForDpi above does it.
+//
+
+HTHEME WINAPI OpenThemeData(
+        IN      HWND    Window,
+        IN      LPCWSTR ClassList)
+{
+        HTHEME (WINAPI * OpenThemeDataProc) (HWND, LPCWSTR);
+        HMODULE Uxtheme;
+
+        Uxtheme = GetModuleHandleW(L"uxtheme.dll");
+
+        if (Uxtheme == NULL) {
+                Uxtheme = LoadLibraryW(L"uxtheme.dll");
+
+                if (Uxtheme == NULL) {
+                        SetLastError(ERROR_MOD_NOT_FOUND);
+                        return NULL;
+                }
+        }
+
+        OpenThemeDataProc = (HTHEME (WINAPI *) (HWND, LPCWSTR))
+                GetProcAddress(Uxtheme, "OpenThemeData");
+
+        if (OpenThemeDataProc == NULL) {
+                SetLastError(ERROR_PROC_NOT_FOUND);
+                return NULL;
+        }
+
+        return OpenThemeDataProc(Window, ClassList);
+}
+
+HTHEME WINAPI OpenThemeDataEx(
+        IN      HWND    Window,
+        IN      LPCWSTR ClassList,
+        IN      DWORD   Flags)
+{
+        HTHEME (WINAPI * OpenThemeDataExProc) (HWND, LPCWSTR, DWORD);
+        HMODULE Uxtheme;
+
+        Uxtheme = GetModuleHandleW(L"uxtheme.dll");
+
+        if (Uxtheme == NULL) {
+                Uxtheme = LoadLibraryW(L"uxtheme.dll");
+
+                if (Uxtheme == NULL) {
+                        SetLastError(ERROR_MOD_NOT_FOUND);
+                        return NULL;
+                }
+        }
+
+        OpenThemeDataExProc = (HTHEME (WINAPI *) (HWND, LPCWSTR, DWORD))
+                GetProcAddress(Uxtheme, "OpenThemeDataEx");
+
+        if (OpenThemeDataExProc == NULL) {
+                SetLastError(ERROR_PROC_NOT_FOUND);
+                return NULL;
+        }
+
+        return OpenThemeDataExProc(Window, ClassList, Flags);
+}
 
 //
 // Forwarders to the genuine uxtheme.dll, generated from the uxtheme.dll
@@ -103,10 +188,15 @@ HTHEME WINAPI OpenThemeDataForDpi(
 // Windows 7 one; forwarding an export which Windows 7 does not have is
 // harmless - it only matters if something imports it, and in that case the
 // outcome is the same as before the redirection. OpenThemeDataForDpi,
-// implemented above, is the one deliberate omission.
+// OpenThemeData and OpenThemeDataEx, implemented above, are the three
+// deliberate omissions.
 //
-// Like the user32/shlwapi forwarders in forwards.c, these are emitted for
-// the 64-bit build only, matching the rest of the kxuser export surface.
+// 0050: these used to be emitted for the 64-bit build only; they are now
+// emitted for both bitnesses. A forwarder is a pure export-table string -
+// there is no code, so nothing is bitness-specific about it, and the
+// 32-bit kxuser needs them just as much: the DLL rewrite maps uxtheme.dll
+// to kxuser for 32-bit applications too (Chrome x32 dying on its first
+// OpenThemeData resolution was the evidence).
 //
 
 #pragma comment(linker, "/EXPORT:BeginBufferedAnimation=uxtheme.BeginBufferedAnimation")
@@ -186,12 +276,8 @@ HTHEME WINAPI OpenThemeDataForDpi(
 #pragma comment(linker, "/EXPORT:IsThemeBackgroundPartiallyTransparent=uxtheme.IsThemeBackgroundPartiallyTransparent")
 #pragma comment(linker, "/EXPORT:IsThemeDialogTextureEnabled=uxtheme.IsThemeDialogTextureEnabled")
 #pragma comment(linker, "/EXPORT:IsThemePartDefined=uxtheme.IsThemePartDefined")
-#pragma comment(linker, "/EXPORT:OpenThemeData=uxtheme.OpenThemeData")
-#pragma comment(linker, "/EXPORT:OpenThemeDataEx=uxtheme.OpenThemeDataEx")
 #pragma comment(linker, "/EXPORT:SetThemeAppProperties=uxtheme.SetThemeAppProperties")
 #pragma comment(linker, "/EXPORT:SetWindowTheme=uxtheme.SetWindowTheme")
 #pragma comment(linker, "/EXPORT:SetWindowThemeAttribute=uxtheme.SetWindowThemeAttribute")
 #pragma comment(linker, "/EXPORT:ThemeInitApiHook=uxtheme.ThemeInitApiHook")
 #pragma comment(linker, "/EXPORT:UpdatePanningFeedback=uxtheme.UpdatePanningFeedback")
-
-#endif

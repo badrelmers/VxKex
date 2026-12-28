@@ -3235,3 +3235,88 @@ Files changed: `01-Extended DLLs/KxBase/process.c`
 `_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
 
 by badrelmers
+
+## 0050 (29-Dec-2026): Chrome x32 after 0049 — the browser now runs, and dies on OpenThemeData — the 32-bit kxuser had no uxtheme exports at all
+
+**What the 2413 round said.** The 0049 thunk repair holds: the browser vxl
+shows **195 "Chromium sandbox thunk repaired" lines** (nine per sandboxed
+child across 22 launches — syscall 0x52 NtCreateFile, 0x30 NtOpenFile,
+0x3a, 0x113, 0xfe, 0x23, 0xf9, 0xa, 0x21, 0x2d, 0x2c, 0x25, 0x27 — the
+sandbox's full interception set), and the fixed 0033 read-side check now
+logs every widened stub read. Sandboxed children survive: Chrome starts,
+the UI comes up, and pages load. Both crash dumps the user captured
+(folder 2: crash when opening a site; folder 3: crash when clicking the
+menu) are **the browser process** dying at a new deliberate crash site —
+`int3` at `chrome.dll+0x5A98796` (an `IMMEDIATE_CRASH` after a logging
+call — a Chromium CHECK), exception `0x80000003`, tid 9924 / 6072.
+
+The vxl pins the cause exactly. In both runs, the **last log entry before
+the crash, on the very thread that crashed**:
+
+```
+Failed to resolve OpenThemeData (#0) from kxuser.DLL
+DLL base address: 0x61C80000
+NTSTATUS error code: STATUS_ENTRY_POINT_NOT_FOUND (0xc0000139)
+```
+
+Chrome 110 x32 delay-loads uxtheme.dll; the 0039 delay-import rewrite
+hands it **kxuser**; the resolution of OpenThemeData against the 32-bit
+kxuser fails; the delay-load failure reaches Chromium's CHECK and the
+browser dies. Both triggers fit: menus and page UI are the native-theme
+paths.
+
+**Root cause.** `KxUser/uxtheme.c` emitted its 84 uxtheme forwarder
+exports (OpenThemeData, CloseThemeData, DrawThemeBackground, ... —
+generated from the Windows 10 19041 uxtheme export table) **only for the
+64-bit build** (`#ifdef _M_X64`, "matching the rest of the kxuser export
+surface" — the 4552 user32/shlwapi forwarders in forwards.c are x64-only
+too). The 32-bit kxuser.dll exported only `OpenThemeDataForDpi` and the
+other def-file Win10 additions. Since the DLL rewrite maps uxtheme.dll to
+kxuser for 32-bit applications just as for 64-bit ones, every 32-bit
+application that resolves a uxtheme export through kxuser got
+STATUS_ENTRY_POINT_NOT_FOUND. rscode never noticed because it is 64-bit
+(the x64 kxuser has the forwarders) — Chrome x32 was the first
+32-bit themed app to exercise the path.
+
+**Fix.**
+
+1. The 84 uxtheme forwarders are now emitted for **both bitnesses** (the
+   `#ifdef _M_X64` guard is removed). A forwarder is a pure export-table
+   string — nothing about it is bitness-specific.
+2. `OpenThemeData` and `OpenThemeDataEx` — the two entry points every
+   themed application resolves first — are now **real functions**
+   (kxuser.def + uxtheme.c), following the exact OpenThemeDataForDpi
+   pattern that has worked since 0023: resolve the genuine uxtheme.dll
+   via GetModuleHandleW/LoadLibraryW (the rewrite only touches import
+   tables, so a runtime load always gets the real DLL) and tail-call the
+   real function. Their forwarder pragmas are removed. This guarantees
+   the export exists as code in both bitnesses no matter which path the
+   caller binds it through (static import, delay import, or runtime
+   GetProcAddress).
+
+Note: real USER32 was loaded and used normally all along (the browser's
+own user32 calls are not affected by the kxuser rewrite); only the
+uxtheme surface was missing on x86.
+
+**Expected behavior after 2414.** Chrome 110 x32 should render pages and
+open menus without the browser CHECK crash. If another uxtheme-era
+failure appears, it will now log a different "Failed to resolve" line
+naming the exact function — send the new vxl.
+
+**Version 2414.** `vautogen.ini` BuildNumber 2413 → 2414,
+`vautogen.h` regenerated (`KEX_VERSION_DW 0x8000096e`, FV/STR
+1,2,3,2414).
+
+Files changed: `01-Extended DLLs/KxUser/uxtheme.c` (real
+OpenThemeData/OpenThemeDataEx; forwarders for both bitnesses),
+`01-Extended DLLs/KxUser/kxuser.def` (two new exports),
+`01-Development Utilities/vautogen/vautogen.ini` (2414),
+`00-Common Headers/vautogen.h` (2414),
+`_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
+
+**Rebuild: kxuser.dll, especially the x86 build** (the x64 build changes
+only in that OpenThemeData/OpenThemeDataEx switch from forwarders to
+real functions - same behavior). Then retest Chrome 110 x32: open a site,
+open the menus, and send the new browser vxl if anything still fails.
+
+by badrelmers
