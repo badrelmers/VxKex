@@ -3061,3 +3061,65 @@ Files changed: `KexDll/bootlog.c` (both fixes + banner),
 `_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
 
 by badrelmers
+
+## 0048 (28-Dec-2026): bootstrap traces move into the vxl log directory, and only when logging is on
+
+**What the 2411 round said.** The user's test of 0047 produced two
+trace files (`4804.txt` browser, `2608.txt` crashpad-handler) and
+re-confirmed the pattern: the **GPU child still writes nothing** — no
+`.vxl`, no crashpad dump, no bootstrap trace — while every
+unsandboxed/less-sandboxed child (browser, crashpad-handler,
+NetworkService) logs everything. The crashpad dump attached this round
+is again the **browser's own deliberate FATAL**
+(`0x80000003` at `gpu_data_manager_impl_private.cc(440)` "GPU process
+isn't usable. Goodbye.", the literal string sitting on the browser's
+exception thread stack) — a *consequence* of the GPU child dying 9 times
+with `0xC0000005`, not evidence of the child's own crash. Zero bytes
+from the one process that matters.
+
+**User-visible fixes in this round (requested after testing 2411):**
+
+1. **Location.** The trace files are now written into
+   `KexData->LogDir` — the exact directory the `.vxl` debug logs go to,
+   the one the VxKex GUI lets you change. No `Bootstrap` subdirectory,
+   no `kexboot-` prefix: the name is just `<pid>.txt`, so a child's
+   trace sits right next to its `.vxl` in the folder you chose.
+2. **Gating.** The traces are created **only when logging is enabled**
+   in VxKex (`KEXDATA_FLAG_ENABLE_LOGGING`, the same registry switch —
+   HKLM + HKCU override — that decides whether `.vxl` files are
+   created). Logging disabled ⇒ no trace files at all.
+
+Implementation: `KexpBootOpenLogFile` now reads
+`KexData->LogDir` instead of `%LOCALAPPDATA%\VxKex\Bootstrap`, creates
+that directory with the same `KexRtlCreateDirectoryRecursive` call the
+vxl path uses (plain `NtCreateFile`, none of the sandbox-patched
+stubs), assembles `<LogDir>\<pid>.txt`, and opens it with the
+raw-syscall `KexNtCreateFile` as before. The `KEXDATA_FLAG_ENABLE_LOGGING`
+check happens before anything else: without the flag the open returns
+`STATUS_USER_DISABLED` immediately and no file is ever touched. All the
+0046/0047 properties are preserved — raw syscalls only, two syscalls
+per line, no CRT, fire-and-forget.
+
+**Diagnostic value of the new placement.** In a sandboxed child whose
+default `LogDir` (ProgramData) is access-denied, the trace open fails
+fast (ACCESS_DENIED, remembered, never retried) — but in a child where
+the GPU child's killer is what matters, the interesting signal stays
+the same: **a `<pid>.txt` that exists but stops after "DllMain entry"
+pins the death between two named steps; no `<pid>.txt` at all means the
+child never even reached KexDll's DllMain** (loader-side kill). For the
+GPU child specifically: with logging ON and the default LogDir, watch
+the log folder — whichever child pids appear as `<pid>.txt` but have no
+`.vxl` are children that died inside DllMain before `VxlOpenLog`
+returned; child pids with neither file never reached us.
+
+**Version 2412.** `vautogen.ini` BuildNumber 2411 → 2412,
+`vautogen.h` regenerated (`KEX_VERSION_DW 0x8000096c`, FV/STR
+1,2,3,2412). The bootstrap banner now reads
+`VxKex 1.2.3.2412 bootstrap trace (0048)`.
+
+Files changed: `KexDll/bootlog.c` (location + gating + banner),
+`01-Development Utilities/vautogen/vautogen.ini` (2412),
+`00-Common Headers/vautogen.h` (2412),
+`_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
+
+by badrelmers

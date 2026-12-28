@@ -29,6 +29,15 @@
 //     fatal); the status suffix is now formatted by hand from a static
 //     hex-digit table. Version 2411.
 //
+//     0048: location + gating, per the user's tests of 2411. The trace
+//     files are now written into KexData->LogDir - the SAME directory the
+//     .vxl debug logs go to (the GUI-changeable one) - as <pid>.txt, no
+//     Bootstrap subdirectory, no kexboot- prefix, so the traces sit next
+//     to their vxl files and follow the GUI's log directory. And the
+//     whole mechanism is now gated on KEXDATA_FLAG_ENABLE_LOGGING: no
+//     trace files at all unless logging is enabled in VxKex. Version
+//     2412.
+//
 // Author:
 //
 //     badrelmers (27-Dec-2026)
@@ -107,22 +116,24 @@ STATIC NTSTATUS KexpBootWriteLine(
 }
 
 //
-// 0046: open (or create) the bootstrap trace file. The directory
-// %LOCALAPPDATA%\VxKex\Bootstrap is created up front with
+// 0048: open (or create) the bootstrap trace file in the SAME directory
+// the vxl log files go to - KexData->LogDir, the GUI-configurable log
+// directory (%ProgramData%\VxKex\Logs by default) - so the traces sit
+// right next to the .vxl files and follow whatever directory the user
+// picks in the VxKex GUI. No subdirectory, no "kexboot-" prefix: the
+// name is just <pid>.txt. The directory is created with
 // KexRtlCreateDirectoryRecursive (plain NtCreateFile, not one of the two
-// sandbox-patched stubs, and it worked fine in the 0042 fallback inside
-// the very same sandboxed children). Any failure is remembered so we
-// never retry per line.
+// sandbox-patched stubs). Any failure is remembered so we never retry
+// per line. 0048 also gates the whole mechanism on
+// KEXDATA_FLAG_ENABLE_LOGGING: the traces only exist when logging is
+// actually enabled in VxKex.
 //
 
 STATIC NTSTATUS KexpBootOpenLogFile(VOID)
 {
-	UNICODE_STRING LocalAppData;
-	UNICODE_STRING DosDirectory;
 	UNICODE_STRING NtDirectory;
-	WCHAR DosDirectoryBuffer[64];
-	WCHAR FileNameBuffer[MAX_PATH];
 	UNICODE_STRING FileName;
+	WCHAR FileNameBuffer[MAX_PATH];
 	OBJECT_ATTRIBUTES ObjectAttributes;
 	IO_STATUS_BLOCK IoStatusBlock;
 	HANDLE DirectoryHandle;
@@ -136,37 +147,36 @@ STATIC NTSTATUS KexpBootOpenLogFile(VOID)
 	KexpBootLogAttempted = TRUE;
 
 	//
-	// %LOCALAPPDATA% is the one location the Chromium sandbox reliably
-	// grants to the child (crashpad writes its reports there in the same
-	// child). We do not consult KexData->LogDir (ProgramData is
-	// ACCESS_DENIED in the child) or the registry.
+	// Only trace when logging is enabled in VxKex. The config is already
+	// read at this point: the first KexpBootTrace call that reaches the
+	// open happens after KexDataInitialize (the DLL_PROCESS_ATTACH
+	// invocation at the latest), so the flag reflects the registry
+	// (HKLM + HKCU override) the same way the vxl-open decision does.
+	// KexData->LogDir is the GUI-changeable log directory, the same one
+	// the .vxl files live in.
 	//
 
-	RtlInitConstantUnicodeString(&LocalAppData, L"LOCALAPPDATA");
-
-	RtlInitEmptyUnicodeString(
-		&DosDirectory,
-		DosDirectoryBuffer,
-		ARRAYSIZE(DosDirectoryBuffer));
-
-	Status = RtlQueryEnvironmentVariable_U(
-		NULL,
-		&LocalAppData,
-		&DosDirectory);
-
-	if (!NT_SUCCESS(Status)) {
-		return Status;
+	if (!KexData || !(KexData->Flags & KEXDATA_FLAG_ENABLE_LOGGING)) {
+		return STATUS_USER_DISABLED;
 	}
 
-	RtlAppendUnicodeToString(&DosDirectory, L"\\VxKex\\Bootstrap");
+	//
+	// A missing/empty LogDir (no registry value and no default) means
+	// there is nowhere to put the trace; treat like disabled.
+	//
+
+	if (KexData->LogDir.Length == 0 || KexData->LogDir.Buffer == NULL) {
+		return STATUS_OBJECT_NAME_NOT_FOUND;
+	}
 
 	//
-	// Create the directory (recursive). On failure, the sandbox denied
-	// the profile too - nothing we can do, the child just has no trace.
+	// Make sure the directory exists (recursive). For the default
+	// ProgramData directory it already does; this is what also makes a
+	// freshly picked GUI directory work without a restart.
 	//
 
 	Status = RtlDosPathNameToNtPathName_U_WithStatus(
-		DosDirectory.Buffer,
+		KexData->LogDir.Buffer,
 		&NtDirectory,
 		NULL,
 		NULL);
@@ -199,12 +209,14 @@ STATIC NTSTATUS KexpBootOpenLogFile(VOID)
 	SafeClose(DirectoryHandle);
 
 	//
-	// Assemble <LOCALAPPDATA>\VxKex\Bootstrap\kexboot-<pid>.txt.
+	// Assemble <LogDir>\<pid>.txt - same folder as the .vxl files,
+	// same "just a pid" naming scheme, so a trace and its .vxl sit
+	// side by side.
 	//
 
 	RtlInitEmptyUnicodeString(&FileName, FileNameBuffer, ARRAYSIZE(FileNameBuffer));
-	RtlAppendUnicodeStringToString(&FileName, &DosDirectory);
-	RtlAppendUnicodeToString(&FileName, L"\\kexboot-");
+	RtlAppendUnicodeStringToString(&FileName, &KexData->LogDir);
+	RtlAppendUnicodeToString(&FileName, L"\\");
 
 	Status = RtlIntegerToUnicodeString(
 		(ULONG) NtCurrentTeb()->ClientId.UniqueProcess,
@@ -264,7 +276,7 @@ STATIC NTSTATUS KexpBootOpenLogFile(VOID)
 	//
 
 	RtlInitConstantAnsiString(&BannerLine,
-		"VxKex 1.2.3.2411 bootstrap trace (0047)\r\n");
+		"VxKex 1.2.3.2412 bootstrap trace (0048)\r\n");
 	KexpBootWriteLine(&BannerLine);
 
 	return STATUS_SUCCESS;
