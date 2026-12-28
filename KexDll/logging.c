@@ -175,7 +175,22 @@ NTSTATUS KexOpenVxlLogForCurrentApplication(
 
 	Status = KexpOpenVxlLogInDirectory(LogHandle, &KexData->LogDir);
 
-	if (NT_SUCCESS(Status) || Status != STATUS_ACCESS_DENIED) {
+	if (NT_SUCCESS(Status)) {
+		//
+		// 0051: name the directory in the log itself, so there is never
+		// any doubt about where the file was created. (LogHandle points
+		// at KexData->LogHandle, so this event lands in the file which
+		// was just opened.)
+		//
+
+		KexLogInformationEvent(
+			L"Opened vxl log in directory %wZ",
+			&KexData->LogDir);
+
+		return Status;
+	}
+
+	if (Status != STATUS_ACCESS_DENIED) {
 		return Status;
 	}
 

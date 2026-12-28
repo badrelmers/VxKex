@@ -158,6 +158,112 @@ STATIC NTSTATUS KexpInitializeGlobalConfig(
 // Local configuration is read from HKCU and overrides global configuration.
 //
 
+//
+// 0051: resolve the effective log directory to a single per-user default.
+//
+// The registry LogDir (HKCU overriding HKLM) can be one of:
+//
+//   1. an explicit custom directory chosen in the VxKex GUI - respected
+//      as-is;
+//   2. the stock machine default "%PROGRAMDATA%\VxKex\Logs" (written by
+//      older VxKex versions / by hand - the current GUI and setup never
+//      write it) - this directory is NOT writable by sandboxed Chromium
+//      child processes, which is why 0042 had to add the
+//      %LOCALAPPDATA% fallback in the first place, splitting the logs of
+//      one Chrome session across two folders;
+//   3. nothing at all (no registry value anywhere).
+//
+// Cases 2 and 3 are resolved here to the per-user default
+// "%LOCALAPPDATA%\VxKex\Logs" - the one directory every process of a
+// user session can write, sandboxed children included, so all vxl files
+// of a session land in ONE folder. If a shared folder is really wanted,
+// any custom path can still be configured in the GUI and is respected
+// (the 0042 access-denied fallback remains as a safety net for custom
+// directories which sandboxed children cannot write).
+//
+// This runs after both config initializations and before anything logs,
+// so the bootlog traces (0048) and the vxl open both see the resolved
+// directory.
+//
+
+STATIC VOID KexpResolveDefaultLogDir(
+	VOID)
+{
+	UNICODE_STRING EnvVarName;
+	UNICODE_STRING LegacyDefaultDir;
+	WCHAR LegacyDefaultDirBuffer[MAX_PATH];
+	NTSTATUS Status;
+	BOOLEAN Substitute;
+
+	Substitute = (_KexData.LogDir.Length == 0);
+
+	if (!Substitute) {
+		//
+		// Compare the configured directory against the expanded machine
+		// default (the registry value is stored expanded by the config
+		// helper) and against the unexpanded literal (in case a REG_SZ
+		// value was written without expansion).
+		//
+
+		RtlInitConstantUnicodeString(&LegacyDefaultDir, L"%PROGRAMDATA%\\VxKex\\Logs");
+
+		Substitute = RtlEqualUnicodeString(
+			&_KexData.LogDir,
+			&LegacyDefaultDir,
+			TRUE);
+
+		if (!Substitute) {
+			RtlInitConstantUnicodeString(&EnvVarName, L"PROGRAMDATA");
+
+			RtlInitEmptyUnicodeString(
+				&LegacyDefaultDir,
+				LegacyDefaultDirBuffer,
+				ARRAYSIZE(LegacyDefaultDirBuffer));
+
+			Status = RtlQueryEnvironmentVariable_U(
+				NULL,
+				&EnvVarName,
+				&LegacyDefaultDir);
+
+			if (NT_SUCCESS(Status)) {
+				Status = RtlAppendUnicodeToString(
+					&LegacyDefaultDir,
+					L"\\VxKex\\Logs");
+
+				if (NT_SUCCESS(Status)) {
+					Substitute = RtlEqualUnicodeString(
+						&_KexData.LogDir,
+						&LegacyDefaultDir,
+						TRUE);
+				}
+			}
+		}
+	}
+
+	if (!Substitute) {
+		return;
+	}
+
+	//
+	// Substitute the per-user default, reusing the LogDir buffer.
+	//
+
+	RtlInitConstantUnicodeString(&EnvVarName, L"LOCALAPPDATA");
+
+	_KexData.LogDir.Length = 0;
+
+	Status = RtlQueryEnvironmentVariable_U(
+		NULL,
+		&EnvVarName,
+		&_KexData.LogDir);
+
+	if (!NT_SUCCESS(Status)) {
+		return;
+	}
+
+	RtlAppendUnicodeToString(&_KexData.LogDir, L"\\VxKex\\Logs");
+}
+
 STATIC NTSTATUS KexpInitializeLocalConfig(
 	VOID)
 {
@@ -469,6 +575,15 @@ KEXAPI NTSTATUS NTAPI KexDataInitialize(
 
 	KexpInitializeGlobalConfig();
 	KexpInitializeLocalConfig();
+
+	//
+	// 0051: resolve an empty or stock-machine-default LogDir to the
+	// per-user %LOCALAPPDATA%\VxKex\Logs, so that all processes of a
+	// session - sandboxed Chromium children included - write their vxl
+	// logs into one single directory.
+	//
+
+	KexpResolveDefaultLogDir();
 
 	//
 	// Check if we're running in Windows Explorer.

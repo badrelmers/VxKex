@@ -3320,3 +3320,59 @@ real functions - same behavior). Then retest Chrome 110 x32: open a site,
 open the menus, and send the new browser vxl if anything still fails.
 
 by badrelmers
+
+## 0051 (29-Dec-2026): one log directory — the empty/stock-machine-default LogDir resolves to %LOCALAPPDATA%\VxKex\Logs, and the vxl names its own directory
+
+**What the user asked.** After 0049/0050 Chrome 110 and 159 x32 both run.
+Reviewing the log collection, the user asked why vxl files can end up in
+two different places and asked for it to be fixed so everything lands in
+one folder.
+
+**Why two places existed.** The effective LogDir comes from the registry
+(HKCU `Software\VXsoft\VxKex\LogDir` overriding HKLM). When it points at
+the stock machine default `%PROGRAMDATA%\VxKex\Logs`, the browser and
+unsandboxed children write there — but sandboxed Chromium children
+(GPU, renderers) get ACCESS_DENIED under their restricted token and, via
+the 0042 fallback, write `%LOCALAPPDATA%\VxKex\Logs` instead: two
+folders for one Chrome session. (The current GUI and setup never write
+the ProgramData default — it only exists in registries touched by older
+VxKex versions or by hand.)
+
+**The fix.** `KexDll/kexdata.c` gains `KexpResolveDefaultLogDir`, run
+during KexDataInitialize right after the HKLM/HKCU reads:
+
+1. An explicit custom directory from the GUI is respected as-is.
+2. An **empty** LogDir (no registry value anywhere) — previously broken
+   (no log could be opened) — and the **stock machine default**
+   `%PROGRAMDATA%\VxKex\Logs` (matched expanded or as the unexpanded
+   literal, case-insensitively) are both resolved to the per-user
+   default `%LOCALAPPDATA%\VxKex\Logs`.
+3. The 0042 ACCESS_DENIED fallback stays as a safety net for custom
+   directories which sandboxed children cannot write.
+
+`%LOCALAPPDATA%\VxKex\Logs` is the one directory every process of a user
+session can write — sandboxed children included — so all vxl files (and
+the 0048 bootstrap traces, which read the same resolved LogDir) now land
+in a single folder with no fallback split.
+
+Additionally `KexDll/logging.c` logs one information event into every
+newly opened vxl — `Opened vxl log in directory <path>` — so the
+directory a particular file was created in is always recorded in the
+file itself.
+
+Note: a deliberately shared directory is still possible — set any custom
+path in the GUI. Only the stock default and the missing-value case are
+resolved per-user. The disk-cleanup handler continues to clean the
+*configured* directory, so logs written to the resolved per-user default
+should be cleaned by hand if disk space ever matters.
+
+**Version 2415.** `vautogen.ini` BuildNumber 2414 → 2415, `vautogen.h`
+regenerated (`KEX_VERSION_DW 0x8000096f`, FV/STR 1,2,3,2415).
+
+Files changed: `KexDll/kexdata.c` (KexpResolveDefaultLogDir + call),
+`KexDll/logging.c` (directory info event),
+`01-Development Utilities/vautogen/vautogen.ini` (2415),
+`00-Common Headers/vautogen.h` (2415),
+`_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
+
+by badrelmers
