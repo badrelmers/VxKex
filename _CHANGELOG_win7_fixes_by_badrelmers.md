@@ -3447,3 +3447,92 @@ rejection + revision history),
 GPU enabled (no flags) and open some menus.
 
 by badrelmers
+
+## 0053 (29-Dec-2026): the GPU process blind spot closed at last — logging config propagates to sandboxed children through the environment, and the log directory is opened to sandboxed writers
+
+**What the 2416 round showed.** The user's four vxl files (browser,
+crashpad-handler, NetworkService, ProcessorMetrics - all correctly in one
+directory thanks to 0051, all confirming build 2416) answered the menu
+border question with an absence: **no GPU-process vxl exists, and none has
+ever existed in any round.** Every swap-chain decision for the browser UI
+happens in the GPU process; without its log, the 0052 rejection cannot be
+observed and the menu presentation path cannot be named.
+
+**Why the GPU child never logs - two stacked causes.**
+
+1. **Configuration is invisible to it.** Sandboxed Chromium children run
+   under restricted tokens (the GPU process under an LPAC AppContainer,
+   renderers at low/untrusted integrity) for which the VxKex registry keys
+   (HKLM and HKCU `Software\VXsoft\VxKex`) are not readable. Without
+   reading `EnableLogging`, logging is never enabled in such a child - no
+   log is even attempted, which is also why the 0042 LOCALAPPDATA
+   fallback and the 0048 bootstrap traces never fired for it.
+2. **No directory is writable by it.** An LPAC AppContainer token can
+   write almost nowhere in the user profile; a low-integrity token is
+   additionally blocked by the mandatory integrity label of
+   Medium on user-profile directories.
+
+**The fix (two halves, both in KexDll).**
+
+1. **Propagation through the environment.** After a process's own log
+   opens successfully, KexDll exports `KEX_LOG_ENABLE=1` and
+   `KEX_LOG_DIR=<resolved directory>` into its own environment
+   (RtlSetEnvironmentVariable - before any application code runs, so
+   every child spawned later inherits them). During KexDataInitialize,
+   after the registry reads, `KexpInheritLogConfigFromEnvironment`
+   enables logging and fills an empty LogDir from these variables -
+   registry values (explicit user configuration) always win.
+2. **Directory access for sandboxed writers.**
+   `KexpOpenLogDirToSandboxedChildren` grants the log directory an allow
+   ACE for ALL APPLICATION PACKAGES (S-1-15-2-1) and ALL RESTRICTED
+   APPLICATION PACKAGES (S-1-15-2-2) - covering every AppContainer token
+   including LPAC - and lowers its mandatory integrity label to
+   Untrusted (S-1-16-0) so low/untrusted-integrity renderers pass the
+   integrity check. Existing ACEs are preserved (the new ones append;
+   already-granted directories are detected and left alone). Best-effort:
+   failures are logged and never break process startup. Note: the
+   directory now deliberately accepts writes from sandboxed processes -
+   it contains only VxKex logs.
+
+After this patch, every process of a Chromium session - the browser, the
+unsandboxed utilities, **the GPU process, and the renderers** - writes
+its vxl (and its 0048 bootstrap trace) into the same directory, each
+naming its own directory in its first lines.
+
+**Expected evidence in the next round.** The GPU child's vxl will contain
+the 0015 `CreateSwapChainForHwnd translation ... alpha mode N` lines
+and - if the 0052 rejection fires - the `Rejected alpha-blended swap
+chain` line. That decides between the two remaining candidates for the
+menu border (see the 0052 entry): an ANGLE window surface presented
+with alpha ignored, or a fallback software path losing alpha. The fix
+for the border itself is written once that one datum is in.
+
+Also documented this round (from the Chromium 159 source, for the record):
+menus are translucent windows; 159's presentation decision tree is
+`ShouldRemoveRedirectionBitmap()` (Win11 22H2+ only - not taken here, and
+correctly so, since the DComp path would CHECK-crash against kxdx's
+E_NOINTERFACE) → `NeedsToUseLayerWindow()` (the `Chrome.WindowTranslucent`
+window property - the alpha-correct layered-window path used when
+compositing is software, i.e. what `--disable-gpu` exercises) → plain GDI
+BitBlt (alpha lost). With GPU compositing on, translucent windows may
+instead be presented through an ANGLE EGL window surface, whose swap
+chain drops per-pixel alpha on Windows 7 - the working hypothesis for the
+border, to be confirmed from the GPU child's new log.
+
+**Version 2417.** `vautogen.ini` BuildNumber 2416 → 2417, `vautogen.h`
+regenerated (`KEX_VERSION_DW 0x80000971`, FV/STR 1,2,3,2417).
+
+Files changed: `KexDll/logging.c` (inheritance, propagation, directory
+ACL), `KexDll/kexdata.c` (inheritance call), `KexDll/dllmain.c`
+(propagation call), `KexDll/kexdllp.h` (declarations),
+`01-Development Utilities/vautogen/vautogen.ini` (2417),
+`00-Common Headers/vautogen.h` (2417),
+`_CHANGELOG_win7_fixes_by_badrelmers.md` (this entry).
+
+**Rebuild: KexDll changes → rebuild the whole solution.** Then run Chrome
+159 x32 (no flags), open a menu, close, and collect the log directory -
+the GPU child's and renderers' vxl files will be there for the first
+time. Send them (especially the GPU child's) and the menu border gets
+its targeted fix in the next patch.
+
+by badrelmers

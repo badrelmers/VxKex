@@ -577,6 +577,18 @@ KEXAPI NTSTATUS NTAPI KexDataInitialize(
 	KexpInitializeLocalConfig();
 
 	//
+	// 0053: inherit the logging configuration from the parent process's
+	// environment (KEX_LOG_ENABLE / KEX_LOG_DIR). Sandboxed Chromium
+	// children cannot read the VxKex registry keys at all - without this
+	// inheritance EnableLogging is never set in them and no log is even
+	// attempted (the GPU process blind spot of every round so far).
+	// Runs before KexpResolveDefaultLogDir so an inherited directory
+	// wins over the empty-value default.
+	//
+
+	KexpInheritLogConfigFromEnvironment();
+
+	//
 	// 0051: resolve an empty or stock-machine-default LogDir to the
 	// per-user %LOCALAPPDATA%\VxKex\Logs, so that all processes of a
 	// session - sandboxed Chromium children included - write their vxl

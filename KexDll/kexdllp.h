@@ -243,6 +243,14 @@ HANDLE KexRtlpGetGlobalKeyedEvent(
 NTSTATUS KexOpenVxlLogForCurrentApplication(
 	OUT	PVXLHANDLE	LogHandle);
 
+// 0053: sandboxed-child logging (see logging.c)
+
+VOID KexpInheritLogConfigFromEnvironment(
+	VOID);
+
+VOID KexPropagateLogConfigToChildren(
+	VOID);
+
 //
 // ntalrtid.c
 //

@@ -200,6 +200,17 @@ BOOL WINAPI DllMain(
 
 		KexpBootTrace("VxlOpenLog returned", Status);
 
+		//
+		// 0053: now that this process's own log is open, export the
+		// effective logging configuration (KEX_LOG_ENABLE / KEX_LOG_DIR)
+		// into the environment and grant sandboxed child processes write
+		// access to the log directory. Children spawned from now on -
+		// including the sandboxed Chromium children which cannot read
+		// the VxKex registry keys - will log into the same directory.
+		//
+
+		KexPropagateLogConfigToChildren();
+
 
 		//
 		// Hook hard errors so that we can log various kinds of loader failures.
