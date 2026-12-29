@@ -50,6 +50,10 @@
 //     badrelmers              29-Dec-2026  0050: forwarders for both
 //                                           bitnesses; real OpenThemeData
 //                                           and OpenThemeDataEx.
+//     badrelmers              30-Dec-2026  0057: corrected the resolution
+//                                           explanation (dynamic loads are
+//                                           rewritten in general; kxuser's
+//                                           own kernel32 calls are not).
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -72,10 +76,26 @@ typedef HANDLE HTHEME;
 // OpenThemeData is resolved from the genuine uxtheme.dll - normally it is
 // already loaded, because the other uxtheme imports of the redirected
 // application resolve through the forwarders below and load it; if it is
-// not, LoadLibraryW loads it - the DLL rewrite only rewrites import-table
-// names in place (dllrewrt.c in KexDll), so a runtime load always resolves
-// the genuine uxtheme.dll, the same way KxMi's audio.c resolves the real
-// ole32.dll.
+// not, LoadLibraryW loads it.
+//
+// Why these runtime loads get the GENUINE uxtheme.dll (0057, correcting
+// the older claim that "a runtime load always resolves the genuine DLL"):
+// dynamic loads and handle lookups ARE rewritten in general - an
+// application's GetModuleHandleW/LoadLibraryW("uxtheme.dll") goes through
+// kxbase's Ext_ wrappers (module.c), which set the
+// KexLdrShouldRewriteDll TEB flag, and kernel32's own ntdll import is
+// rewritten to kxnt, so the request lands in KexDll's
+// KexLdrGetDllHandleEx/KexLdrLoadDll - where the flag makes it rewrite
+// uxtheme.dll to kxuser. But this code runs inside kxuser, a VxKex
+// extended DLL whose imports are never rewritten: it calls kernel32
+// DIRECTLY, without any Ext_ wrapper and without setting the flag. The
+// request still lands in KexDll (kernel32 -> kxnt -> KexLdr*), but the
+// flag is clear and the return address sits inside kernel32 - a Windows
+// module, which the dynamic-rewrite logic exempts
+// (KexShouldRewriteDynamicImportsOfDll). No rewrite happens, and the
+// genuine uxtheme.dll resolves. (This is also why the forwarder list
+// below must exist for both bitnesses: the *application's* uxtheme
+// lookups are NOT exempt - they get kxuser.)
 //
 
 HTHEME WINAPI OpenThemeDataForDpi(

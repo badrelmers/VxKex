@@ -49,9 +49,28 @@ KXMIAPI BOOL WINAPI Ext_GetFileVersionInfoW(
 					VerHead->vsf.dwFileVersionMS,
 					VerHead->vsf.dwFileVersionLS);
 
-				// 10.0.10240.0 (Windows 10 1507, aka "RTM")
+				// 10.0.19045.0 (Windows 10 22H2, the final Windows 10
+				// build) - 0057. Chromium (118+) reads the OS version from
+				// kernel32's file-version resource, so this number IS what
+				// base::win::GetVersion() reports to Chromium code. The
+				// previous value was 10.0.10240.0 (Win10 RTM).
+				//
+				// NEVER raise this to a Win11 22H2+ build (22621/22631/
+				// 26100): Chromium's ShouldRemoveRedirectionBitmap()
+				// (viz/common/features.cc) gates on Win11 22H2 and would
+				// switch translucent windows (menus) to a DirectComposition
+				// presentation, which CHECK-crashes the GPU process when
+				// DComp is not really available (kxdx serves none) - a
+				// worse version of the menu bug this series fixed in 0055.
+				// 19045 sits above every common Win10 gate (19041) and
+				// safely below that line.
+				//
+				// (In Chromium 161+ the GPU process CHECK-crashes on DComp
+				// at startup regardless - DirectComposition became a hard
+				// requirement there - so on 161+ Chromium silently falls
+				// back to software compositing; see the 0057 changelog.)
 				VerHead->vsf.dwFileVersionMS = 0x000A0000;
-				VerHead->vsf.dwFileVersionLS = 0x28000000;
+				VerHead->vsf.dwFileVersionLS = 0x4A650000;
 			}
 		}
 	}

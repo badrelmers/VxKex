@@ -133,7 +133,16 @@ STATIC NTSTATUS NTAPI Ext_RtlGetVersion(
 		case WinVerSpoofWin10:
 			Version->dwMajorVersion		= 10;
 			Version->dwMinorVersion		= 0;
-			Version->dwBuildNumber		= 19044;
+
+			//
+			// 0057: Win10 22H2 (19045), the final Windows 10 build. The
+			// previous value was 19044 (21H2). Everything above every
+			// common gate (19041) and below the danger zone - see the
+			// WinVerSpoofWin11 comment below for why this must never be
+			// raised to a Win11 22H2+ build (22621+).
+			//
+
+			Version->dwBuildNumber		= 19045;
 			break;
 		case WinVerSpoofWin11:
 		default:
@@ -264,13 +273,27 @@ VOID KexApplyVersionSpoof(
 	case WinVerSpoofWin10:
 		MajorVersion = 10;
 		MinorVersion = 0;
-		BuildNumber = 19044; // Win10 21H2
+		BuildNumber = 19045; // Win10 22H2 (final Windows 10 build) - 0057
 		break;
 	case WinVerSpoofWin11:
 	default: // default case should always be at the highest win version
 		MajorVersion = 10;
 		MinorVersion = 0;
-		BuildNumber = 22000; // Win11 21H2
+
+		//
+		// 0057: Win11 21H2 (22000) is deliberately the NEWEST build this
+		// option ever reports. Chromium's ShouldRemoveRedirectionBitmap()
+		// (viz/common/features.cc) requires Win11 22H2 - build 22621 - and
+		// switches translucent windows (menus) to a DirectComposition
+		// presentation which CHECK-crashes the GPU process when DComp is
+		// not really there (kxdx serves none). Reporting 22621/22631/26100
+		// to Chromium 159/160 brings back a worse version of the menu bug
+		// this series just fixed. Any newer-Win11 spoof also unlocks
+		// Win11-only API paths (DComp everywhere, XAML islands) which
+		// Windows 7 cannot serve.
+		//
+
+		BuildNumber = 22000; // Win11 21H2 - do NOT raise past 22000 (0057)
 		break;
 	}
 

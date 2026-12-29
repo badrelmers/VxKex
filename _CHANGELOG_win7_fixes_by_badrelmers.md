@@ -3657,3 +3657,79 @@ failure.)
 changelog (this entry).
 
 by badrelmers
+
+## 0057 (30-Dec-2026): external audit round — the uxtheme resolution comment corrected, PrivIsDllSynchronizationHeld forwarded, and the reported Windows version raised to the latest SAFE builds
+
+**1. The uxtheme comment (audit finding - confirmed and fixed).** The
+0050-era comment claimed "the DLL rewrite only rewrites import-table
+names in place, so a runtime load always resolves the genuine
+uxtheme.dll". That is wrong: dynamic loads and handle lookups ARE
+rewritten in general. The accurate chain (now documented in uxtheme.c):
+an application's GetModuleHandleW/LoadLibraryW("uxtheme.dll") goes
+through kxbase's Ext_ wrappers (module.c), which set the
+KexLdrShouldRewriteDll TEB flag; kernel32's own ntdll import is
+rewritten to kxnt (visible in every log: "Rewrote DLL import:
+ntdll.dll -> kxnt"), so the request lands in KexDll's
+KexLdrGetDllHandleEx/KexLdrLoadDll, where the flag triggers the rewrite
+uxtheme->kxuser. kxuser's own calls, however, go to kernel32 DIRECTLY
+(VxKex extended DLLs' imports are never rewritten, and no Ext_ wrapper
+runs), so the flag is clear and the return address sits inside
+kernel32 - a Windows module, which the dynamic-rewrite logic exempts.
+No rewrite, genuine uxtheme. This is also precisely why the forwarder
+list must exist for both bitnesses: the application's lookups are not
+exempt.
+
+**2. PrivIsDllSynchronizationHeld (audit finding - confirmed and
+fixed).** A kernel32 export since Vista, missing from kxbase's
+forwarding surface. Chromium's CRT delay-loads it from kxbase and its
+resolution failed with STATUS_ENTRY_POINT_NOT_FOUND in every log since
+2413. Chrome tolerated it, but a static import by any other application
+would abort that DLL's load. kxbase/forwards.c now forwards it.
+
+**3. Reported Windows version (user request, with a safety analysis).**
+VxKex reports the OS through two channels:
+- the version APIs (RtlGetVersion / RtlGetNtVersionNumbers / PEB),
+  per-application via the GUI's WinVerSpoof: Win10 was 10.0.19044
+  (21H2), Win11 is 10.0.22000 (21H2);
+- the kernel32/kernelbase FILE-VERSION resource (KxMi/verspoof.c,
+  Chromium >= 118 reads the OS version from there, gated on the
+  Chromium detection): was 10.0.10240 (Win10 RTM).
+
+Both Win10 values are raised to **10.0.19045 - Windows 10 22H2, the
+final Windows 10 build** - above every common application gate (19041)
+and safely below the one hard danger line. The Win11 value stays at
+22000 and is documented to NEVER be raised: build 22621 (Win11 22H2)
+flips Chromium's ShouldRemoveRedirectionBitmap(), routing translucent
+menu windows into a DirectComposition presentation which CHECK-crashes
+the GPU process when DComp is not really there (kxdx serves none) - a
+worse variant of the menu bug fixed in 0055. Newer Win11 builds
+additionally unlock Win11-only API paths Windows 7 cannot serve.
+
+**4. Documented: what changed in Chromium 161.** In 161,
+InitializeDirectComposition was renamed TryInitializeDirectComposition
+and every graceful failure path became a CHECK crash ("On Windows
+versions Chromium supports, dcomp.dll, DCompositionCreateDevice3 ...
+will always be present"). Under VxKex, kxdx loads as "dcomp.dll" (the
+rewrite makes the 161 LoadSystemLibrary succeed) and
+DCompositionCreateDevice3 answers E_NOINTERFACE - so the GPU process
+CHECK-crashes at startup, Chromium's crash recovery falls back to
+software compositing, and menus render through the alpha-correct
+software path. The 161+ "no black borders" is therefore not a
+translucency fix - it is GPU compositing being silently disabled
+entirely. The 0055 guard stays correct and harmless for 159/160 (where
+GPU compositing works) and for 161+ (where no GPU swap chain is ever
+created).
+
+**Version 2421.** Files changed: `01-Extended DLLs/KxUser/uxtheme.c`
+(comment), `01-Extended DLLs/KxBase/forwards.c`
+(PrivIsDllSynchronizationHeld), `KexDll/verspoof.c` (19045 + the
+22000 danger comments), `01-Extended DLLs/KxMi/verspoof.c` (10.0.19045
++ the 22621 danger comment), `vautogen.ini`/`vautogen.h` (2421),
+changelog (this entry).
+
+**Rebuild: kxbase.dll, kxuser.dll, kxmi.dll (both bitnesses) - or the
+whole solution.** After installing, Chromium applications will report
+10.0.19045; the "Failed to resolve PrivIsDllSynchronizationHeld"
+warning disappears from new logs.
+
+by badrelmers

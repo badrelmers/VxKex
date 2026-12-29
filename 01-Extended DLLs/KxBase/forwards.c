@@ -937,6 +937,15 @@
 #pragma comment(linker, "/EXPORT:PrepareTape=kernel32.PrepareTape")
 #pragma comment(linker, "/EXPORT:PrivCopyFileExW=kernel32.PrivCopyFileExW")
 #pragma comment(linker, "/EXPORT:PrivMoveFileIdentityW=kernel32.PrivMoveFileIdentityW")
+
+// 0057: PrivIsDllSynchronizationHeld (a kernel32 export since Vista) was
+// missing from this forwarding surface. Chromium's CRT delay-loads it from
+// kxbase (kernel32 is rewritten to kxbase), and its resolution failed with
+// STATUS_ENTRY_POINT_NOT_FOUND - logged in every round since 2413
+// ("Failed to resolve PrivIsDllSynchronizationHeld (#0) from kxbase.DLL").
+// Chrome's CRT tolerates the NULL, but a static import of it by any other
+// application would abort that DLL's load entirely.
+#pragma comment(linker, "/EXPORT:PrivIsDllSynchronizationHeld=kernel32.PrivIsDllSynchronizationHeld")
 #pragma comment(linker, "/EXPORT:Process32First=kernel32.Process32First")
 #pragma comment(linker, "/EXPORT:Process32FirstW=kernel32.Process32FirstW")
 #pragma comment(linker, "/EXPORT:Process32Next=kernel32.Process32Next")
