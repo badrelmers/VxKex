@@ -3638,3 +3638,22 @@ changelog (this entry).
 flags: open menus, tooltips and the omnibox dropdown.
 
 by badrelmers
+
+## 0056 (30-Dec-2026): 0055 build fix — GetPropW returns BOOL, not a pointer
+
+One line, my mistake in 0055: `KxDxIsTranslucentChromiumWindow` compared
+the result of `GetPropW(...)` against `NULL`. GetPropW returns `BOOL`
+(an `int`), and comparing an int with `NULL` (a pointer constant) is
+C4047 under `/WX` — fatal for KxDx (transwin.c line 126 in the CI run).
+The comparison is now against `0`. Every other comparison in the file
+is pointer-vs-NULL and correct.
+
+(The LNK4197 `InitializeCriticalSectionEx` warning in the same CI run is
+pre-existing upstream, documented in the 0041 entry — a warning, not the
+failure.)
+
+**Version 2420.** Files changed: `01-Extended DLLs/KxDx/transwin.c`
+(one comparison + comment), `vautogen.ini`/`vautogen.h` (2420),
+changelog (this entry).
+
+by badrelmers

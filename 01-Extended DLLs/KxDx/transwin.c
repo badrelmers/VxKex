@@ -121,9 +121,15 @@ STATIC VOLATILE LONG TranslucentWindowGuardInstalled;
 STATIC BOOLEAN KxDxIsTranslucentChromiumWindow(
 	IN	HWND	Window)
 {
+	//
+	// GetPropW returns BOOL (an int), so the presence test compares
+	// against 0 - comparing against NULL (a pointer) is C4047 under
+	// /WX (the 0055 CI failure).
+	//
+
 	return (BOOLEAN) (Window != NULL &&
 		GetPropWProc != NULL &&
-		GetPropWProc(Window, CHROME_TRANSLUCENT_WINDOW_PROPERTY) != NULL);
+		GetPropWProc(Window, CHROME_TRANSLUCENT_WINDOW_PROPERTY) != 0);
 }
 
 //
