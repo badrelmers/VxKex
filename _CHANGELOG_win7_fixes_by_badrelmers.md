@@ -3536,3 +3536,27 @@ time. Send them (especially the GPU child's) and the menu border gets
 its targeted fix in the next patch.
 
 by badrelmers
+
+## 0054 (29-Dec-2026): 0053 build fix — _KexData is private to kexdata.c, and the SID authority macros are brace initializers
+
+Three mistakes of mine in 0053, all caught by the user's CI run:
+
+1. `KexpInheritLogConfigFromEnvironment` was written in logging.c using
+   `_KexData` - that global is STATIC in kexdata.c. The function is moved
+   to kexdata.c, next to its only caller (KexDataInitialize), where
+   `_KexData` is visible. The KEX_LOG_ENABLE/KEX_LOG_DIR env-var defines
+   moved to kexdllp.h so both files see them.
+2. `SID_IDENTIFIER_AUTHORITY` variables were assigned
+   `= SECURITY_APP_PACKAGE_AUTHORITY;` etc. - those macros expand to
+   brace initializers (`{0,0,0,0,0,15}`), not values, so C2059. They are
+   now brace-initialized at declaration (SECURITY_APP_PACKAGE_AUTHORITY
+   from our own NtDll.h; SECURITY_MANDATORY_LABEL_AUTHORITY and
+   SECURITY_WORLD_SID_AUTHORITY from the Win7.1A SDK's winnt.h).
+3. Added an `#ifndef SECURITY_MAX_SID_SIZE` fallback (68) in case the
+   Win7.1A SDK lacks it.
+
+**Version 2418.** Files changed: `KexDll/logging.c`,
+`KexDll/kexdata.c`, `KexDll/kexdllp.h`, `vautogen.ini`/`vautogen.h`
+(2418), changelog (this entry).
+
+by badrelmers

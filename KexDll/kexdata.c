@@ -159,6 +159,64 @@ STATIC NTSTATUS KexpInitializeGlobalConfig(
 //
 
 //
+// 0053 (0054: moved here from logging.c - it operates on _KexData, which
+// is private to this file): inherit the logging configuration from the
+// parent process's environment. Sandboxed Chromium children (the GPU
+// process and the renderers - the only processes whose logs were still
+// missing after 0042 and 0051) run under restricted tokens for which the
+// VxKex registry keys (HKLM and HKCU Software\VXsoft\VxKex) are not
+// readable, so EnableLogging was never set in them and no log was even
+// attempted. The parent exports KEX_LOG_ENABLE=1 and KEX_LOG_DIR=
+// <directory> into its environment before any child is spawned;
+// children inherit them and read them here.
+//
+// Runs during KexDataInitialize, after the registry configuration and
+// before KexpResolveDefaultLogDir fills an empty LogDir with the
+// per-user default.
+//
+
+VOID KexpInheritLogConfigFromEnvironment(
+	VOID)
+{
+	UNICODE_STRING Name;
+	UNICODE_STRING Value;
+	WCHAR ValueBuffer[8];
+	NTSTATUS Status;
+
+	//
+	// KEX_LOG_ENABLE=1 - the parent had logging enabled.
+	//
+
+	RtlInitConstantUnicodeString(&Name, KEX_LOG_ENABLE_ENV_VAR);
+	RtlInitEmptyUnicodeString(&Value, ValueBuffer, ARRAYSIZE(ValueBuffer));
+
+	Status = RtlQueryEnvironmentVariable_U(NULL, &Name, &Value);
+
+	if (NT_SUCCESS(Status) &&
+		Value.Length == sizeof(L"1") - sizeof(WCHAR) &&
+		Value.Buffer[0] == L'1') {
+
+		_KexData.Flags |= KEXDATA_FLAG_ENABLE_LOGGING;
+	}
+
+	//
+	// KEX_LOG_DIR - the parent's resolved log directory. Only used when
+	// the registry (which an explicit user configuration always wins
+	// through) did not provide one.
+	//
+
+	if (_KexData.LogDir.Length == 0) {
+		RtlInitConstantUnicodeString(&Name, KEX_LOG_DIR_ENV_VAR);
+
+		Status = RtlQueryEnvironmentVariable_U(NULL, &Name, &_KexData.LogDir);
+
+		if (!NT_SUCCESS(Status)) {
+			_KexData.LogDir.Length = 0;
+		}
+	}
+}
+
+//
 // 0051: resolve the effective log directory to a single per-user default.
 //
 // The registry LogDir (HKCU overriding HKLM) can be one of:

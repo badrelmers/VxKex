@@ -243,10 +243,14 @@ HANDLE KexRtlpGetGlobalKeyedEvent(
 NTSTATUS KexOpenVxlLogForCurrentApplication(
 	OUT	PVXLHANDLE	LogHandle);
 
-// 0053: sandboxed-child logging (see logging.c)
+// 0053: the environment variables through which the effective logging
+// configuration travels from a parent process to its children. Written
+// by KexPropagateLogConfigToChildren (logging.c) before any child is
+// spawned; read by KexpInheritLogConfigFromEnvironment (kexdata.c)
+// during KexDataInitialize.
 
-VOID KexpInheritLogConfigFromEnvironment(
-	VOID);
+#define KEX_LOG_ENABLE_ENV_VAR		L"KEX_LOG_ENABLE"
+#define KEX_LOG_DIR_ENV_VAR			L"KEX_LOG_DIR"
 
 VOID KexPropagateLogConfigToChildren(
 	VOID);

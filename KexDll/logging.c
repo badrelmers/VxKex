@@ -280,69 +280,16 @@ NTSYSAPI NTSTATUS NTAPI RtlGetDaclSecurityDescriptor(
 
 //
 // The environment variables through which the effective logging
-// configuration travels from a parent process to its children.
+// configuration travels from a parent process to its children are
+// defined in kexdllp.h (KEX_LOG_ENABLE_ENV_VAR / KEX_LOG_DIR_ENV_VAR);
+// they are read by KexpInheritLogConfigFromEnvironment in kexdata.c
+// (0054: it operates on the _KexData global, which is private to that
+// file) and written by KexPropagateLogConfigToChildren below.
 //
 
-#define KEX_LOG_ENABLE_ENV_VAR		L"KEX_LOG_ENABLE"
-#define KEX_LOG_DIR_ENV_VAR			L"KEX_LOG_DIR"
-
-//
-// 0053: inherit the logging configuration from the parent process's
-// environment. Sandboxed Chromium children (the GPU process and the
-// renderers - the only processes whose logs were still missing after
-// 0042 and 0051) run under restricted tokens for which the VxKex
-// registry keys (HKLM and HKCU Software\VXsoft\VxKex) are not readable,
-// so EnableLogging was never set in them and no log was even attempted.
-// The parent exports KEX_LOG_ENABLE=1 and KEX_LOG_DIR=<directory> into
-// its environment before any child is spawned; children inherit them
-// and read them here.
-//
-// Runs during KexDataInitialize, after the registry configuration and
-// before KexpResolveDefaultLogDir fills an empty LogDir with the
-// per-user default (which matches KEX_LOG_DIR in the default
-// configuration anyway).
-//
-
-VOID KexpInheritLogConfigFromEnvironment(
-	VOID)
-{
-	UNICODE_STRING Name;
-	UNICODE_STRING Value;
-	WCHAR ValueBuffer[8];
-	NTSTATUS Status;
-
-	//
-	// KEX_LOG_ENABLE=1 - the parent had logging enabled.
-	//
-
-	RtlInitConstantUnicodeString(&Name, KEX_LOG_ENABLE_ENV_VAR);
-	RtlInitEmptyUnicodeString(&Value, ValueBuffer, ARRAYSIZE(ValueBuffer));
-
-	Status = RtlQueryEnvironmentVariable_U(NULL, &Name, &Value);
-
-	if (NT_SUCCESS(Status) &&
-		Value.Length == sizeof(L"1") - sizeof(WCHAR) &&
-		Value.Buffer[0] == L'1') {
-
-		_KexData.Flags |= KEXDATA_FLAG_ENABLE_LOGGING;
-	}
-
-	//
-	// KEX_LOG_DIR - the parent's resolved log directory. Only used when
-	// the registry (which an explicit user configuration always wins
-	// through) did not provide one.
-	//
-
-	if (_KexData.LogDir.Length == 0) {
-		RtlInitConstantUnicodeString(&Name, KEX_LOG_DIR_ENV_VAR);
-
-		Status = RtlQueryEnvironmentVariable_U(NULL, &Name, &_KexData.LogDir);
-
-		if (!NT_SUCCESS(Status)) {
-			_KexData.LogDir.Length = 0;
-		}
-	}
-}
+#ifndef SECURITY_MAX_SID_SIZE
+#define SECURITY_MAX_SID_SIZE	68
+#endif
 
 //
 // 0053: grant sandboxed child processes write access to the log
@@ -381,9 +328,9 @@ VOID KexpOpenLogDirToSandboxedChildren(
 	IO_STATUS_BLOCK IoStatusBlock;
 	HANDLE DirHandle;
 
-	SID_IDENTIFIER_AUTHORITY AppPackageAuthority;
-	SID_IDENTIFIER_AUTHORITY LabelAuthority;
-	SID_IDENTIFIER_AUTHORITY WorldAuthority;
+	SID_IDENTIFIER_AUTHORITY AppPackageAuthority = SECURITY_APP_PACKAGE_AUTHORITY;
+	SID_IDENTIFIER_AUTHORITY LabelAuthority = SECURITY_MANDATORY_LABEL_AUTHORITY;
+	SID_IDENTIFIER_AUTHORITY WorldAuthority = SECURITY_WORLD_SID_AUTHORITY;
 	UCHAR AppPackagesSidBuffer[SECURITY_MAX_SID_SIZE];
 	UCHAR RestrictedAppPackagesSidBuffer[SECURITY_MAX_SID_SIZE];
 	UCHAR LabelSidBuffer[SECURITY_MAX_SID_SIZE];
@@ -419,11 +366,10 @@ VOID KexpOpenLogDirToSandboxedChildren(
 	// Build the SIDs: S-1-15-2-1 (ALL APPLICATION PACKAGES),
 	// S-1-15-2-2 (ALL RESTRICTED APPLICATION PACKAGES),
 	// S-1-16-0 (untrusted mandatory label) and S-1-1-0 (Everyone).
+	// The identifier authorities are brace-initialized at declaration
+	// (0054: the SECURITY_*_SID_AUTHORITY macros are brace initializers,
+	// not values, so they cannot be assigned).
 	//
-
-	AppPackageAuthority = SECURITY_APP_PACKAGE_AUTHORITY;
-	LabelAuthority = SECURITY_MANDATORY_LABEL_AUTHORITY;
-	WorldAuthority = SECURITY_WORLD_SID_AUTHORITY;
 
 	AppPackagesSid = (PSID) AppPackagesSidBuffer;
 	RtlInitializeSid(AppPackagesSid, &AppPackageAuthority, 2);
