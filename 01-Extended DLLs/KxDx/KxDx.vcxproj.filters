@@ -59,6 +59,9 @@
     <ClCompile Include="dxgiswapchain.c">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="transwin.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="dxgiadapter.c">
       <Filter>Source Files</Filter>
     </ClCompile>

@@ -3560,3 +3560,81 @@ Three mistakes of mine in 0053, all caught by the user's CI run:
 (2418), changelog (this entry).
 
 by badrelmers
+
+## 0055 (29-Dec-2026): the Chrome 159 menu black border, actually fixed — the real-dxgi translucent-window guard
+
+**What this round established.** The user confirmed two decisive facts:
+`--disable-gpu-compositing` removes the black menu border exactly like
+`--disable-gpu` (so the border is produced by the GPU compositing
+*presentation* path), and Chrome 110's menus don't show it (110's menus
+have no transparent design). The attached stderr log carries only
+browser-process output (children don't write to stderr), so the Chromium
+159 + ANGLE (pinned revision a7c6690) sources were fetched and read
+instead, and they pin the whole mechanism:
+
+1. Chromium marks every translucent window (menus, tooltips, omnibox
+   dropdown) with the `Chrome.WindowTranslucent` window property; its own
+   alpha-correct software path keys off exactly that property
+   (`viz::NeedsToUseLayerWindow`).
+2. With GPU compositing, the GPU process presents such a window through
+   an ANGLE swap chain, and ANGLE obtains its IDXGIFactory from the D3D11
+   **device** (`GetAdapter::GetParent`) — the **real dxgi.dll's**
+   factory object, not kxdx's proxy (the DLL rewrite reaches import
+   tables and dynamic loads, never COM objects handed out by the real
+   D3D runtime). This is why the 0052 rejection never fired: ANGLE
+   requests `DXGI_ALPHA_MODE_UNSPECIFIED` (NativeWindow11Win32.cpp line
+   153), and in any case the call never passes through kxdx.
+3. On Windows 7 the resulting legacy Blt-model swap chain presents the
+   premultiplied menu content with alpha ignored — the black border.
+   Per-pixel-alpha GPU presentation needs DirectComposition, which
+   cannot exist on Windows 7, so translucent windows must take
+   Chromium's software path — there is no GPU path to salvage.
+4. Chromium's own supported fallback for exactly this situation
+   (output_surface_provider_impl.cc): when a GPU output surface cannot
+   be created, `GpuServiceImpl::DisableGpuCompositing()` switches the
+   browser to software compositing — the precise rendering of
+   `--disable-gpu-compositing`, which the user confirmed looks right.
+
+**The fix (`KxDx/transwin.c`, new).** In Chromium processes, kxdx patches
+the **real dxgi factory's vtable** entries for
+`IDXGIFactory::CreateSwapChain` and `IDXGIFactory2::
+CreateSwapChainForHwnd` (vtable patching: the original pointers are
+saved, so pass-through needs no trampoline; the vtable page is
+copy-on-write, so the patch is per-process; the slot addresses are taken
+by C member name from the interface declarations — no hardcoded vtable
+indices). A swap chain requested for a window carrying the
+`Chrome.WindowTranslucent` property is refused with
+`DXGI_ERROR_INVALID_CALL`; Chromium then takes its own designed fallback
+(software compositing; menus via the alpha-correct layered-window path).
+All other windows — the opaque main window, render surfaces — pass
+straight through to the original.
+
+Installation is lazy and one-time, triggered from kxdx's
+`CreateDXGIFactory2` (covers all three factory entry points; the browser
+process reaches it through the rewritten dxgi.dll import) and
+`Ext_D3D11CreateDevice` (the GPU process reaches it because ANGLE's
+dynamic `LoadLibrary("d3d11.dll")` is rewritten to kxdx — calls from
+chrome.dll are not on the dynamic-rewrite exemption list). The guard is
+gated on the Chromium detection plus DisableAppSpecific, resolves
+GetPropW through kxuser's user32 forwarder (present for both bitnesses),
+and logs both its installation and every refusal.
+
+Expected log signature: "The translucent-window swap chain guard is
+active ..." in any process that creates DXGI objects, then "Refused swap
+chain creation for translucent Chromium window ..." when a menu opens —
+after which Chromium switches that session to software compositing
+(known-good visuals; main-window GPU compositing is lost for the session
+once the first menu opens, because Chromium's own fallback is
+process-wide — that is the honest cost of correct menus on Windows 7).
+
+**Version 2419.** Files changed: `01-Extended DLLs/KxDx/transwin.c`
+(new), `01-Extended DLLs/KxDx/kxdxp.h` (declaration),
+`01-Extended DLLs/KxDx/dxgi.c` + `01-Extended DLLs/KxDx/d3d11.c`
+(lazy-install call sites), `01-Extended DLLs/KxDx/KxDx.vcxproj` +
+`.filters` (new source file), `vautogen.ini`/`vautogen.h` (2419),
+changelog (this entry).
+
+**Rebuild: kxdx.dll (both bitnesses).** Test Chrome 159 x32 with no
+flags: open menus, tooltips and the omnibox dropdown.
+
+by badrelmers

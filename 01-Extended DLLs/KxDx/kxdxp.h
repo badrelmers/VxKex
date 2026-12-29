@@ -517,6 +517,14 @@ HRESULT KxDxCreateSwapChainForHwndOnLegacyFactory(
         IN      IDXGIOutput                             *RestrictToOutput OPTIONAL,
         OUT     IDXGISwapChain1                         **SwapChain);
 
+// transwin.c (0055: the Chromium translucent-window swap chain guard;
+// patches the real dxgi factory vtable so translucent windows are refused
+// a GPU swap chain and Chromium falls back to the alpha-correct software
+// path)
+
+VOID KxDxInstallTranslucentWindowGuard(
+        VOID);
+
 //
 // IDXGIAdapter proxy COM object (dxgiadapter.c)
 //

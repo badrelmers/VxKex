@@ -51,6 +51,16 @@ KXDXAPI HRESULT WINAPI CreateDXGIFactory2(
 	BOOLEAN CallerRequestsDXGIFactory;
 	ULONG Index;
 
+	//
+	// 0055: one-time installation of the translucent-window swap chain
+	// guard (transwin.c). Every factory created through kxdx passes
+	// through here, so this is the natural lazy trigger for the browser
+	// process; the GPU process additionally reaches kxdx through
+	// Ext_D3D11CreateDevice.
+	//
+
+	KxDxInstallTranslucentWindowGuard();
+
 	*Factory = NULL;
 
 	CallerRequestsDXGIFactory = FALSE;

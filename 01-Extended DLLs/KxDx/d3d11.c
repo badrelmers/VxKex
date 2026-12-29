@@ -18,6 +18,15 @@ KXDXAPI HRESULT WINAPI Ext_D3D11CreateDevice(
 	OUT	D3D_FEATURE_LEVEL		*pFeatureLevel OPTIONAL,
 	OUT	ID3D11DeviceContext		**ppImmediateContext)
 {
+	//
+	// 0055: one-time installation of the translucent-window swap chain
+	// guard (transwin.c). ANGLE's dynamic LoadLibrary("d3d11.dll") is
+	// rewritten to kxdx, so the GPU process reaches this entry point
+	// before creating any swap chain.
+	//
+
+	KxDxInstallTranslucentWindowGuard();
+
 	if (pFeatureLevels != NULL && nFeatureLevels > 0) {
 		D3D_FEATURE_LEVEL *pNewFeatureLevels;
 		UINT nNewFeatureLevels;
