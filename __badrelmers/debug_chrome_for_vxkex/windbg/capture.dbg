@@ -1,0 +1,23 @@
+.echo ========================================
+.echo AUTOMATIC CHROME CRASH CAPTURE
+.echo ========================================
+
+sxn ibp
+sxn epr
+
+sxn wob
+sxn wos
+
+sxd -c2 ".echo ==== SECOND-CHANCE ILLEGAL INSTRUCTION ====; .lastevent; .exr -1; .dump /m /u E:/ChromeDebug/Dumps/Chrome_IllegalInstruction.dmp; gn" ii
+
+sxd -c2 ".echo ==== SECOND-CHANCE C++ EXCEPTION ====; .lastevent; .exr -1; .dump /m /u E:/ChromeDebug/Dumps/Chrome_CPP.dmp; gn" eh
+
+sxd -c2 ".echo ==== OTHER SECOND-CHANCE EXCEPTION ====; .lastevent; .exr -1; .dump /m /u E:/ChromeDebug/Dumps/Chrome_Other.dmp; gn" *
+
+sxd -c2 ".echo ==== SECOND-CHANCE ACCESS VIOLATION ====; .lastevent; .exr -1; .dump /m /u E:/ChromeDebug/Dumps/Chrome_AV.dmp; gn" av
+
+.echo ========================================
+.echo FILTERS INSTALLED
+.echo ========================================
+
+g
