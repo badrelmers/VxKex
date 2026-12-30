@@ -3995,3 +3995,44 @@ build (19045 with Win10, 22000 with Win11); with no spoof both show the
 real 6.1.7601.
 
 by badrelmers
+
+---
+
+## 0062 - build fix for 0061: RtlInitUnicodeString for the runtime CSDVersion string (2426)
+
+**The error.** `KexDll/verspoof.c(305): warning C4090: '=' : different
+'const' qualifiers` (fatal under /WX). The 0061 refactor initialized
+the PEB's CSDVersion string with `RtlInitConstantUnicodeString` fed
+`SpoofedVersion.ServicePackName` - a runtime `PCWSTR` field.
+
+**Why it was worse than a warning.** The "constant" macro is a
+`sizeof()` trick that only works on string literals: it computes
+`Length = sizeof(StringLiteral) - sizeof(WCHAR)`. Fed a pointer it
+would have computed the length from `sizeof(pointer)` (4 on x86, 8 on
+x64) - so even with the const warning cast away, the UNICODE_STRING
+would have carried a wrong length. The macro also assigns the argument
+to the non-const `Buffer` member, which is where the C4090 came from
+(string literals are non-const arrays in C, which is why the original
+literal-argument calls always compiled clean).
+
+**The fix.** The one call site now uses `RtlInitUnicodeString` - the
+real ntdll initializer, which takes a `PCWSTR` and computes the length
+at runtime; the same pattern as every other runtime-string
+initialization in KexDll (kexdata.c, stubapi.c, kexhe.c, vxlopcl.c).
+The literal default at function entry
+(`RtlInitConstantUnicodeString(&CSDVersionUnicodeString, L"")`) stays -
+that one IS a literal.
+
+**Version 2426.** Files changed: `KexDll/verspoof.c` (the one call
+site + comment + revision history), `vautogen.ini`/`vautogen.h` (2426),
+changelog (this entry).
+
+**Rebuild: KexDll changes -> rebuild the whole solution.** This is the
+only diagnostic in the whole failed build (the compiler reports every
+warning, not just the first), so with this fixed the tree should
+compile; if anything else surfaces, it would be in KxMi/verspoof.c,
+which had not been reached yet - its changes are plain integer
+assignments from the KexDll.h table plus a switch, reviewed against
+/W3 /WX.
+
+by badrelmers

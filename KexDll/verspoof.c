@@ -24,6 +24,11 @@
 //                                           spoof), and the two duplicated
 //                                           switches were merged into
 //                                           KexpGetSpoofedVersion.
+//     badrelmers           31-Dec-2026  0062: build fix - the CSDVersion
+//                                           string is initialized with
+//                                           RtlInitUnicodeString (runtime
+//                                           lengths) instead of the
+//                                           literal-only constant macro.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -300,7 +305,18 @@ VOID KexApplyVersionSpoof(
 
 	KexpGetSpoofedVersion(&SpoofedVersion);
 
-	RtlInitConstantUnicodeString(
+	//
+	// 0062: RtlInitUnicodeString (the runtime initializer), NOT
+	// RtlInitConstantUnicodeString. The "constant" macro is a sizeof()
+	// trick that only works on string literals: fed a pointer it
+	// computes Length from sizeof(pointer) (the 0061 CI failure - C4090
+	// assigning the const field to the non-const Buffer, and a wrong
+	// length even if that were cast away). ServicePackName is a runtime
+	// PCWSTR, so the length must be computed at runtime, exactly like
+	// the other RtlInitUnicodeString callers in KexDll.
+	//
+
+	RtlInitUnicodeString(
 		&CSDVersionUnicodeString,
 		SpoofedVersion.ServicePackName);
 
