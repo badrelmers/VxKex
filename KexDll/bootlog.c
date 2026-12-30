@@ -38,6 +38,19 @@
 //     trace files at all unless logging is enabled in VxKex. Version
 //     2412.
 //
+//     0059: the files were never created, and the reason is a bug in the
+//     0048 open routine: it set KexpBootLogAttempted BEFORE checking
+//     whether the config was available, and the first trace
+//     ("DllMain entry" in dllmain.c) always runs BEFORE
+//     KexDataInitialize - so the one-shot flag latched while KexData was
+//     still NULL, the open returned early, and no later stage ever tried
+//     again. The latch now happens only after the config check; the
+//     pre-config stages are buffered and flushed into the file when it
+//     opens (so the trace starts at the true first line of DllMain, not
+//     after it), and the file is named kexboot-<pid>.txt - the 0046
+//     naming scheme - instead of a bare <pid>.txt, so the traces stand
+//     out next to the .vxl logs. Version 2423.
+//
 // Author:
 //
 //     badrelmers (27-Dec-2026)
@@ -60,6 +73,24 @@
 
 STATIC HANDLE KexpBootLogFileHandle;
 STATIC BOOLEAN KexpBootLogAttempted;
+
+//
+// 0059: the trace lines emitted before KexDataInitialize (at minimum
+// "DllMain entry") are kept here and written once a later stage manages
+// to open the file, so the trace starts at the true first line of DllMain
+// instead of silently losing everything that happened before the config
+// existed. All KexpBootTrace calls happen on the loader-lock thread from
+// DllMain, so no synchronization is needed; eight lines is ample headroom
+// over the single pre-config trace that exists today.
+//
+
+#define KEXP_BOOTLOG_MAX_LINE_LENGTH	96
+#define KEXP_BOOTLOG_EARLY_LINE_COUNT	8
+
+STATIC CHAR KexpBootEarlyLines[KEXP_BOOTLOG_EARLY_LINE_COUNT]
+                              [KEXP_BOOTLOG_MAX_LINE_LENGTH];
+STATIC USHORT KexpBootEarlyLineLength[KEXP_BOOTLOG_EARLY_LINE_COUNT];
+STATIC ULONG KexpBootEarlyLineCount;
 
 //
 // 0047: hex digits for the hand-rolled status formatter in
@@ -120,13 +151,19 @@ STATIC NTSTATUS KexpBootWriteLine(
 // the vxl log files go to - KexData->LogDir, the GUI-configurable log
 // directory (%ProgramData%\VxKex\Logs by default) - so the traces sit
 // right next to the .vxl files and follow whatever directory the user
-// picks in the VxKex GUI. No subdirectory, no "kexboot-" prefix: the
-// name is just <pid>.txt. The directory is created with
-// KexRtlCreateDirectoryRecursive (plain NtCreateFile, not one of the two
-// sandbox-patched stubs). Any failure is remembered so we never retry
+// picks in the VxKex GUI. No subdirectory; since 0059 the name carries
+// the "kexboot-" prefix: kexboot-<pid>.txt. The directory is created
+// with KexRtlCreateDirectoryRecursive (plain NtCreateFile, not one of the
+// two sandbox-patched stubs). Any failure is remembered so we never retry
 // per line. 0048 also gates the whole mechanism on
 // KEXDATA_FLAG_ENABLE_LOGGING: the traces only exist when logging is
 // actually enabled in VxKex.
+//
+// 0059: KexpBootLogAttempted is now latched only AFTER the config check.
+// The 0048 code latched it first, which permanently disabled the file:
+// the first trace ("DllMain entry") runs before KexDataInitialize, so the
+// flag latched while KexData was still NULL and every later stage saw
+// "attempted already" and gave up without ever creating the file.
 //
 
 STATIC NTSTATUS KexpBootOpenLogFile(VOID)
@@ -138,25 +175,43 @@ STATIC NTSTATUS KexpBootOpenLogFile(VOID)
 	IO_STATUS_BLOCK IoStatusBlock;
 	HANDLE DirectoryHandle;
 	ANSI_STRING BannerLine;
+	ANSI_STRING EarlyLine;
+	ULONG FlushIndex;
 	NTSTATUS Status;
 
 	if (KexpBootLogAttempted) {
 		return STATUS_UNSUCCESSFUL;
 	}
 
+	//
+	// 0059: the config has not been read yet (a trace from before
+	// KexDataInitialize reached this function). Return WITHOUT latching
+	// the flag so a later stage retries the open - the caller normally
+	// buffers pre-config lines itself and never gets here, but the check
+	// guarantees the 0048 failure mode (permanently disabled by the first
+	// pre-config trace) cannot come back.
+	//
+
+	if (!KexData) {
+		return STATUS_UNSUCCESSFUL;
+	}
+
+	//
+	// The config is final from this point on (KexDataInitialize has
+	// completed; the log-enable flag reflects the registry - HKLM plus
+	// the HKCU override - and the 0053/0054 environment inheritance,
+	// exactly like the vxl-open decision), so this is where the one-shot
+	// latch belongs: disabled means disabled for the rest of the process.
+	//
+
 	KexpBootLogAttempted = TRUE;
 
 	//
-	// Only trace when logging is enabled in VxKex. The config is already
-	// read at this point: the first KexpBootTrace call that reaches the
-	// open happens after KexDataInitialize (the DLL_PROCESS_ATTACH
-	// invocation at the latest), so the flag reflects the registry
-	// (HKLM + HKCU override) the same way the vxl-open decision does.
-	// KexData->LogDir is the GUI-changeable log directory, the same one
-	// the .vxl files live in.
+	// Only trace when logging is enabled in VxKex. KexData->LogDir is the
+	// GUI-changeable log directory, the same one the .vxl files live in.
 	//
 
-	if (!KexData || !(KexData->Flags & KEXDATA_FLAG_ENABLE_LOGGING)) {
+	if (!(KexData->Flags & KEXDATA_FLAG_ENABLE_LOGGING)) {
 		return STATUS_USER_DISABLED;
 	}
 
@@ -209,14 +264,15 @@ STATIC NTSTATUS KexpBootOpenLogFile(VOID)
 	SafeClose(DirectoryHandle);
 
 	//
-	// Assemble <LogDir>\<pid>.txt - same folder as the .vxl files,
-	// same "just a pid" naming scheme, so a trace and its .vxl sit
-	// side by side.
+	// Assemble <LogDir>\kexboot-<pid>.txt - same folder as the .vxl files,
+	// with the "kexboot-" prefix (0059) so the trace files stand out next
+	// to the .vxl logs instead of being a bare <pid>.txt whose name says
+	// nothing about what produced it.
 	//
 
 	RtlInitEmptyUnicodeString(&FileName, FileNameBuffer, ARRAYSIZE(FileNameBuffer));
 	RtlAppendUnicodeStringToString(&FileName, &KexData->LogDir);
-	RtlAppendUnicodeToString(&FileName, L"\\");
+	RtlAppendUnicodeToString(&FileName, L"\\kexboot-");
 
 	Status = RtlIntegerToUnicodeString(
 		(ULONG) NtCurrentTeb()->ClientId.UniqueProcess,
@@ -276,8 +332,24 @@ STATIC NTSTATUS KexpBootOpenLogFile(VOID)
 	//
 
 	RtlInitConstantAnsiString(&BannerLine,
-		"VxKex 1.2.3.2412 bootstrap trace (0048)\r\n");
+		"VxKex 1.2.3.2423 bootstrap trace (0059)\r\n");
 	KexpBootWriteLine(&BannerLine);
+
+	//
+	// 0059: flush the lines that were traced before the config existed
+	// (at minimum "DllMain entry; <reason>"), so the file starts at the
+	// true first stage of DllMain rather than at the first stage that
+	// happened to run after KexDataInitialize.
+	//
+
+	for (FlushIndex = 0; FlushIndex < KexpBootEarlyLineCount; ++FlushIndex) {
+		EarlyLine.Buffer = KexpBootEarlyLines[FlushIndex];
+		EarlyLine.Length = KexpBootEarlyLineLength[FlushIndex];
+		EarlyLine.MaximumLength = KEXP_BOOTLOG_MAX_LINE_LENGTH;
+		KexpBootWriteLine(&EarlyLine);
+	}
+
+	KexpBootEarlyLineCount = 0;
 
 	return STATUS_SUCCESS;
 }
@@ -292,17 +364,18 @@ VOID KexpBootTrace(
 	IN		PCSTR			Message,
 	IN		NTSTATUS		Status OPTIONAL)
 {
-	CHAR LineBuffer[96];
+	CHAR LineBuffer[KEXP_BOOTLOG_MAX_LINE_LENGTH];
 	ANSI_STRING Line;
 	ULONG Offset;
 
-	if (KexpBootLogFileHandle == NULL && !KexpBootLogAttempted) {
-		KexpBootOpenLogFile();
-	}
-
-	if (KexpBootLogFileHandle == NULL) {
-		return;
-	}
+	//
+	// 0059: the line is formatted BEFORE the file is considered, so that
+	// it can be kept in the early-line buffer when the file cannot be
+	// opened yet (the pre-KexDataInitialize stages). The 0046-0048 code
+	// opened first and formatted only afterwards, which is exactly what
+	// made the pre-config stages unwitnessable once the open had already
+	// failed for the lack of a config.
+	//
 
 	//
 	// "message; status 0xC000009A" or just "message". All ASCII, CRLF.
@@ -361,6 +434,36 @@ VOID KexpBootTrace(
 	Line.Buffer = LineBuffer;
 	Line.Length = (USHORT) Offset;
 	Line.MaximumLength = sizeof(LineBuffer);
+
+	//
+	// 0059: while the config does not exist yet (a stage from before
+	// KexDataInitialize), remember the formatted line and return; the
+	// first post-config stage opens the file and flushes the buffer. Once
+	// the open has been attempted (KexpBootLogAttempted set), the outcome
+	// is final and lines are simply dropped if no file exists.
+	//
+
+	if (KexpBootLogFileHandle == NULL && !KexpBootLogAttempted) {
+		if (KexData == NULL) {
+			if (KexpBootEarlyLineCount < KEXP_BOOTLOG_EARLY_LINE_COUNT) {
+				RtlCopyMemory(
+					KexpBootEarlyLines[KexpBootEarlyLineCount],
+					LineBuffer,
+					Line.Length);
+
+				KexpBootEarlyLineLength[KexpBootEarlyLineCount] = Line.Length;
+				KexpBootEarlyLineCount++;
+			}
+
+			return;
+		}
+
+		KexpBootOpenLogFile();
+	}
+
+	if (KexpBootLogFileHandle == NULL) {
+		return;
+	}
 
 	KexpBootWriteLine(&Line);
 }

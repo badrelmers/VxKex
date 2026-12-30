@@ -3803,3 +3803,49 @@ changelog (this entry).
 play a video.
 
 by badrelmers
+
+---
+
+## 0059 - kexboot-\<pid\>.txt: the bootstrap traces actually appear (2423)
+
+**The bug.** The bootstrap trace files from 0046-0048 were never created.
+`KexpBootOpenLogFile` set the one-shot `KexpBootLogAttempted` flag at the
+very top and only THEN checked `if (!KexData || ...) return`. The first
+trace - `KexpBootTrace("DllMain entry", Reason)` in dllmain.c - always
+runs BEFORE `KexDataInitialize`, so the flag latched while `KexData` was
+still NULL, the open bailed out with the config unread, and every later
+trace saw "already attempted" and dropped its line. The mechanism could
+never have produced a file, in any process, ever.
+
+**The fix (KexDll/bootlog.c).** The latch now happens only after the
+config check: a call that arrives before `KexDataInitialize` returns
+without latching, so the next stage ("KexDataInitialize done") performs
+the real open. The pre-config stages are no longer lost, either: they are
+buffered in a small static array (8 lines) and flushed right after the
+version banner, so the file starts at the true first line of DllMain -
+`DllMain entry; status 0x00000001` (DLL_PROCESS_ATTACH) - instead of at
+the first post-config stage.
+
+**The rename.** The file is now `<LogDir>\kexboot-<pid>.txt` (the 0046
+scheme) instead of `<pid>.txt`, sitting next to the .vxl files in the
+GUI-changeable log directory. The banner now reads
+"VxKex 1.2.3.2423 bootstrap trace (0059)". Everything else is unchanged:
+still raw syscalls only (KexNtCreateFile / KexNtWriteFile, never the two
+ntdll stubs the Chromium sandbox hot-patches), still one line per DllMain
+stage, still gated on KEXDATA_FLAG_ENABLE_LOGGING, still no trace files
+at all when logging is disabled.
+
+**Expected behavior after 2423.** With logging enabled in the VxKex GUI,
+every VxKex process (browser, sandboxed children, crashpad) drops a
+`kexboot-<pid>.txt` next to its `.vxl` in the log directory, starting
+with the DllMain entry line. A child that dies before its vxl opens now
+leaves a trace whose last line is the last thing it did.
+
+**Version 2423.** Files changed: `KexDll/bootlog.c` (latch fix, early
+line buffer, kexboot- prefix, banner), `vautogen.ini`/`vautogen.h`
+(2423), changelog (this entry).
+
+**Rebuild: KexDll changes -> rebuild the whole solution.** Test: enable
+logging, start Chrome, look for `kexboot-*.txt` next to the `.vxl` files.
+
+by badrelmers
