@@ -332,7 +332,7 @@ STATIC NTSTATUS KexpBootOpenLogFile(VOID)
 	//
 
 	RtlInitConstantAnsiString(&BannerLine,
-		"VxKex 1.2.3.2423 bootstrap trace (0059)\r\n");
+		"VxKex 1.2.3.2424 bootstrap trace (0059)\r\n");
 	KexpBootWriteLine(&BannerLine);
 
 	//

@@ -3849,3 +3849,58 @@ line buffer, kexboot- prefix, banner), `vautogen.ini`/`vautogen.h`
 logging, start Chrome, look for `kexboot-*.txt` next to the `.vxl` files.
 
 by badrelmers
+
+---
+
+## 0060 - the Chromium command line is the user's again; the flag is documented (2424)
+
+**The revert.** 0058 appended `--disable-direct-composition` to the
+command line of every Chromium process from VxKex itself. Per the
+user's decision this is removed completely - `AshAppendCommandLineSwitch`,
+the `ASH_CHROMIUM_NO_DCOMPOSITION_SWITCH` define and the call in
+`AshSetIsChromiumProcess` are gone, and `KexDll/ashcrsup.c` is back to
+its 0057 state (Chromium detection, the DWrite selection, the
+KexRtlInitializeKsec setup and the SystemFunction036 hook). The flag is
+now something the user adds to the Chrome shortcut manually when it is
+wanted.
+
+**The documentation.** "00-Documentation/Application Compatibility
+List.docx" gains a "Google Chrome" entry (alphabetized between Geometry
+Dash and GIMP) documenting the flag end to end:
+
+- Google Chrome 110 through 160 work out of the box.
+- 161 and newer need `--disable-direct-composition` to keep using the
+  GPU: Chrome 161 changed the GPU process startup code so that the
+  absence of DirectComposition (a Windows 8+ feature Windows 7 does not
+  have) crashes the GPU process, and Chrome then silently falls back to
+  software rendering (`--use-gl=disabled`) - everything works, but video
+  playback, WebGL and animations run on the CPU.
+- Start Chrome as `chrome --disable-direct-composition` (harmless on
+  older versions, so it can stay in a shortcut).
+- Verify with `chrome://gpu/` -> Graphics Feature Status: "Hardware
+  accelerated" for Compositing/WebGL/Video Decode means the fix worked;
+  "Software only" means the GPU is not in use.
+
+The existing "Chromium (including Ungoogled)" entry gained a one-line
+pointer: versions 161 and newer require the same flag, cross-referencing
+the Google Chrome entry.
+
+**Why this is the better arrangement.** An application-compatibility
+shim layer should make the OS lie convincingly, not silently rewrite
+what the user typed on the command line; the switch belongs in the
+shortcut where the user can see it, remove it, or override it - and the
+docx now explains to every VxKex user (not just this fork) when and why
+it is needed.
+
+**Version 2424.** Files changed: `KexDll/ashcrsup.c` (revert to 0057
+state), `00-Documentation/Application Compatibility List.docx` (new
+Google Chrome entry, Chromium entry note), `KexDll/bootlog.c` (banner
+string only), `vautogen.ini`/`vautogen.h` (2424), changelog (this
+entry).
+
+**Rebuild: KexDll changes -> rebuild the whole solution.** Test: start
+Chrome 161 without the flag (software fallback, as before 0058), then
+with `--disable-direct-composition` in the shortcut (GPU compositing
+returns; check chrome://gpu/).
+
+by badrelmers
