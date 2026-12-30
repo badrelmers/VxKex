@@ -3904,3 +3904,94 @@ with `--disable-direct-composition` in the shortcut (GPU compositing
 returns; check chrome://gpu/).
 
 by badrelmers
+
+---
+
+## 0061 - one version table for every spoof surface, real UBRs, and the 0059/0060 build fix (2425)
+
+**The build fix first (my fault).** 0059 and 0060 did not compile: the
+version bump script that edited `vautogen.h` (a UTF-16LE file with a
+single BOM) re-encoded the file PREPENDING a new BOM without stripping
+the one it had just decoded - so 0059 shipped a double BOM and 0060 a
+triple one (`ff fe ff fe ff fe`, the file grew 332->334->336 bytes).
+VS2010's preprocessor turned the stray BOM characters into a junk token
+in the KexComm.h include chain (KexVer.h includes vautogen.h right
+before KexStrSafe.h pulls in SafeAlloc.h), and the parser finally fell
+over at SafeAlloc.h line 76 with the unprintable BOM rendered as '??':
+`error C2054: expected '(' to follow '??'`. 0061 rebuilds vautogen.h
+byte-exact from the last good copy (single BOM, 332 bytes) with the
+correct version. If anyone bisects: 0059 and 0060 do not build, 0061
+does.
+
+**One version table.** `01-Extended DLLs/KxMi/verspoof.c` (the
+kernel32/kernelbase file-version spoof for Chromium) always wrote a
+FIXED Windows 10 version no matter what the user picked in the GUI, so
+with "Windows 11" selected an application saw Win11 from the version
+APIs and Win10 from kernel32's file version at the same time. (The
+upstream author wrote that spoof in 1.1.x for the single
+"Chromium + Win10 spoof" scenario and hardcoded 10.0.10240.0; 0057
+raised the number but kept it fixed.)
+
+All version numbers now live in ONE place: the `KEX_SPOOF_*`
+definitions in `00-Common Headers/KexDll.h`, right next to the
+`KEX_WIN_VER_SPOOF` enum. Three consumers, zero duplication:
+
+- `KexDll/verspoof.c` - the two duplicated switches (the .NET
+  RtlGetVersion path and the PEB/SharedUserData spoof) were merged into
+  one helper, `KexpGetSpoofedVersion`, which reads the table.
+- `KxMi/verspoof.c` - the file-version spoof now switches on the GUI's
+  WinVerSpoof choice and writes the matching `KEX_SPOOF_*_FILEVERSION_
+  MS/LS` values, so the file version always agrees with the version
+  APIs. With "None" selected - or the "Windows 7" choice, where the
+  host's real file version is already the right answer - the real file
+  version is left untouched.
+
+**Real UBRs.** The fourth component of the spoofed file version is now
+a real released servicing level of the spoofed build instead of an
+impossible `.0` (numbers chosen by badrelmers):
+
+- Windows 10: **10.0.19045.2965** (KB5026361, May 2023; 19045 = final
+  Windows 10 build 22H2)
+- Windows 11: **10.0.22000.3260** (Windows 11 release information)
+- Windows 8/8.1: **6.2.9200.16384 / 6.3.9600.16384** (RTM revisions;
+  there is no UBR concept before Windows 10)
+
+The "never raise the Win11 build past 22000" safety analysis (22621+
+flips Chromium's ShouldRemoveRedirectionBitmap) moved with the table
+into KexDll.h so it sits next to the numbers it protects.
+
+**What still reports the host's real value (by design).** The first
+version chrome://gpu prints ("Windows NT 10.0.19045.25712") takes its
+4th component from the REAL registry value
+`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\UBR`, which Chrome
+reads directly with RegQueryValueExW - VxKex does not intercept
+registry reads (upstream's verspoof.c has always carried the TODO
+"Implement registry strong spoofing"). After 0061 chrome://gpu with
+"Windows 11" selected reads e.g. "Windows NT 10.0.22000.25712 (kernel32
+10.0.22000.3260)": the same build on both surfaces, and both 4th
+components are numbers a real Windows machine would report. Making the
+two 4th components literally identical would require hooking registry
+queries, which is not worth the risk for a number nothing gates on.
+
+**Expected behavior after 2425.** Whichever OS the user picks, every
+version surface agrees: version APIs, PEB, SharedUserData (strong
+spoof), and kernel32/kernelbase's file version for Chromium processes.
+`chrome://gpu` shows the chosen build twice. Non-Chromium applications
+are unchanged: the file-version spoof has always been (and stays)
+Chromium-only, so ordinary apps that read kernel32's file version
+directly keep seeing the genuine 6.1.7601.x.
+
+**Version 2425.** Files changed: `00-Common Headers/KexDll.h` (the
+KEX_SPOOF_* table), `KexDll/verspoof.c` (KexpGetSpoofedVersion, both
+switches merged), `01-Extended DLLs/KxMi/verspoof.c` (follows the GUI
+choice), `KexDll/bootlog.c` (banner uses KEX_VERSION_STR), the
+vautogen.ini/vautogen.h rebuild (single BOM, 2425), changelog (this
+entry).
+
+**Rebuild: KexDll + KxMi changes -> rebuild the whole solution.** Test:
+pick each spoof in the GUI and check chrome://gpu - the number in
+"Operating system" and the one after "(kernel32" must show the same
+build (19045 with Win10, 22000 with Win11); with no spoof both show the
+real 6.1.7601.
+
+by badrelmers

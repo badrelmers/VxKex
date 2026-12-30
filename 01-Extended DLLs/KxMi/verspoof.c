@@ -7,6 +7,18 @@
 // and on prior versions, this spoof removes the annoying Windows 7 deprecation
 // notice.
 //
+// 0061: the spoofed file version now follows the WinVerSpoof the user
+// picked in the VxKex GUI, using the same KEX_SPOOF_* definitions as the
+// version API spoof in KexDll (00-Common Headers/KexDll.h). Before 0061
+// this spoof always wrote a fixed Windows 10 version, so a user who
+// picked "Windows 11" had applications seeing Win11 from the version
+// APIs and Win10 from kernel32's file version at the same time. The
+// fourth component is a real released servicing level of the spoofed
+// build (Win10 19045.2965 - KB5026361; Win11 22000.3260), so the
+// version is one Microsoft actually shipped. With no spoof selected -
+// or the Windows 7 choice, where the host's real file version is
+// already the right answer - the real file version is left untouched.
+//
 
 KXMIAPI BOOL WINAPI Ext_GetFileVersionInfoW(
 	IN	PCWSTR	FileName,
@@ -15,6 +27,8 @@ KXMIAPI BOOL WINAPI Ext_GetFileVersionInfoW(
 	OUT	PVOID	VersionInfo)
 {
 	BOOLEAN Success;
+	ULONG OriginalFileVersionMS;
+	ULONG OriginalFileVersionLS;
 
 	Success = GetFileVersionInfoW(FileName, Unused, BufferCb, VersionInfo);
 
@@ -42,35 +56,51 @@ KXMIAPI BOOL WINAPI Ext_GetFileVersionInfoW(
 
 				VerHead = (PVERHEAD) VersionInfo;
 
+				OriginalFileVersionMS = VerHead->vsf.dwFileVersionMS;
+				OriginalFileVersionLS = VerHead->vsf.dwFileVersionLS;
+
+				//
+				// 0061: same numbers the version API spoof reports for
+				// the chosen OS (see the KEX_SPOOF_* definitions and the
+				// safety comments in KexDll.h - in particular, never
+				// raise the Win11 build past 22000).
+				//
+
+				switch (KexData->IfeoParameters.WinVerSpoof) {
+				case WinVerSpoofNone:
+				case WinVerSpoofWin7:
+					// No spoof, or spoofing Windows 7 on Windows 7: the
+					// host's real file version is already correct.
+					return Success;
+				case WinVerSpoofWin8:
+					VerHead->vsf.dwFileVersionMS = KEX_SPOOF_WIN8_FILEVERSION_MS;
+					VerHead->vsf.dwFileVersionLS = KEX_SPOOF_WIN8_FILEVERSION_LS;
+					break;
+				case WinVerSpoofWin8Point1:
+					VerHead->vsf.dwFileVersionMS = KEX_SPOOF_WIN8POINT1_FILEVERSION_MS;
+					VerHead->vsf.dwFileVersionLS = KEX_SPOOF_WIN8POINT1_FILEVERSION_LS;
+					break;
+				case WinVerSpoofWin10:
+					VerHead->vsf.dwFileVersionMS = KEX_SPOOF_WIN10_FILEVERSION_MS;
+					VerHead->vsf.dwFileVersionLS = KEX_SPOOF_WIN10_FILEVERSION_LS;
+					break;
+				case WinVerSpoofWin11:
+				default:
+					VerHead->vsf.dwFileVersionMS = KEX_SPOOF_WIN11_FILEVERSION_MS;
+					VerHead->vsf.dwFileVersionLS = KEX_SPOOF_WIN11_FILEVERSION_LS;
+					break;
+				}
+
 				KexLogDebugEvent(
 					L"Spoofing Kernel32/Kernelbase file version for Chromium\r\n\r\n"
 					L"Original dwFileVersionMS = 0x%08lx\r\n"
-					L"Original dwFileVersionLS = 0x%08lx\r\n",
+					L"Original dwFileVersionLS = 0x%08lx\r\n"
+					L"New dwFileVersionMS = 0x%08lx\r\n"
+					L"New dwFileVersionLS = 0x%08lx\r\n",
+					OriginalFileVersionMS,
+					OriginalFileVersionLS,
 					VerHead->vsf.dwFileVersionMS,
 					VerHead->vsf.dwFileVersionLS);
-
-				// 10.0.19045.0 (Windows 10 22H2, the final Windows 10
-				// build) - 0057. Chromium (118+) reads the OS version from
-				// kernel32's file-version resource, so this number IS what
-				// base::win::GetVersion() reports to Chromium code. The
-				// previous value was 10.0.10240.0 (Win10 RTM).
-				//
-				// NEVER raise this to a Win11 22H2+ build (22621/22631/
-				// 26100): Chromium's ShouldRemoveRedirectionBitmap()
-				// (viz/common/features.cc) gates on Win11 22H2 and would
-				// switch translucent windows (menus) to a DirectComposition
-				// presentation, which CHECK-crashes the GPU process when
-				// DComp is not really available (kxdx serves none) - a
-				// worse version of the menu bug this series fixed in 0055.
-				// 19045 sits above every common Win10 gate (19041) and
-				// safely below that line.
-				//
-				// (In Chromium 161+ the GPU process CHECK-crashes on DComp
-				// at startup regardless - DirectComposition became a hard
-				// requirement there - so on 161+ Chromium silently falls
-				// back to software compositing; see the 0057 changelog.)
-				VerHead->vsf.dwFileVersionMS = 0x000A0000;
-				VerHead->vsf.dwFileVersionLS = 0x4A650000;
 			}
 		}
 	}

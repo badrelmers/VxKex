@@ -17,6 +17,13 @@
 //     vxiiduu              06-Nov-2022  Initial creation.
 //     vxiiduu              07-Nov-2022  Increase resilience of KexApplyVersionSpoof
 //     vxiiduu              05-Jan-2023  Convert to user friendly NTSTATUS.
+//     badrelmers           30-Dec-2026  0061: all version numbers now come
+//                                           from the shared KEX_SPOOF_*
+//                                           definitions in KexDll.h (also
+//                                           used by KxMi's file version
+//                                           spoof), and the two duplicated
+//                                           switches were merged into
+//                                           KexpGetSpoofedVersion.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -33,6 +40,65 @@ PCWSTR HumanReadableWinVerSpoof[] = {
 };
 
 UNICODE_STRING CSDVersionUnicodeString;
+
+//
+// 0061: The one place that maps a WinVerSpoof choice to version
+// numbers. The RtlGetVersion hook below (for .NET applications) and the
+// PEB spoof in KexApplyVersionSpoof both use it, and KxMi's
+// kernel32/kernelbase file version spoof uses the same KEX_SPOOF_*
+// definitions through KexDll.h - so every version surface an
+// application can read reports the same version. The numbers themselves
+// live in 00-Common Headers/KexDll.h; do not hardcode them anywhere
+// else.
+//
+
+typedef struct _KEXP_SPOOFED_VERSION {
+	ULONG				MajorVersion;
+	ULONG				MinorVersion;
+	ULONG				BuildNumber;
+	USHORT				ServicePack;			// (major << 8) | minor
+	PCWSTR				ServicePackName;		// L"" when there is no service pack
+} KEXP_SPOOFED_VERSION, *PKEXP_SPOOFED_VERSION;
+
+STATIC VOID KexpGetSpoofedVersion(
+	OUT	PKEXP_SPOOFED_VERSION	SpoofedVersion)
+{
+	RtlZeroMemory(SpoofedVersion, sizeof(KEXP_SPOOFED_VERSION));
+	SpoofedVersion->ServicePackName = L"";
+
+	switch (KexData->IfeoParameters.WinVerSpoof) {
+	case WinVerSpoofWin7:
+		// Spoofing Windows 7 on Windows 7 is mainly meant for users of Win7 RTM,
+		// since there are some programs which require SP1.
+		SpoofedVersion->MajorVersion	= KEX_SPOOF_WIN7_MAJOR;
+		SpoofedVersion->MinorVersion	= KEX_SPOOF_WIN7_MINOR;
+		SpoofedVersion->BuildNumber		= KEX_SPOOF_WIN7_BUILD;
+		SpoofedVersion->ServicePack		= 0x100;
+		SpoofedVersion->ServicePackName	= L"Service Pack 1";
+		break;
+	case WinVerSpoofWin8:
+		SpoofedVersion->MajorVersion	= KEX_SPOOF_WIN8_MAJOR;
+		SpoofedVersion->MinorVersion	= KEX_SPOOF_WIN8_MINOR;
+		SpoofedVersion->BuildNumber		= KEX_SPOOF_WIN8_BUILD;
+		break;
+	case WinVerSpoofWin8Point1:
+		SpoofedVersion->MajorVersion	= KEX_SPOOF_WIN8POINT1_MAJOR;
+		SpoofedVersion->MinorVersion	= KEX_SPOOF_WIN8POINT1_MINOR;
+		SpoofedVersion->BuildNumber		= KEX_SPOOF_WIN8POINT1_BUILD;
+		break;
+	case WinVerSpoofWin10:
+		SpoofedVersion->MajorVersion	= KEX_SPOOF_WIN10_MAJOR;
+		SpoofedVersion->MinorVersion	= KEX_SPOOF_WIN10_MINOR;
+		SpoofedVersion->BuildNumber		= KEX_SPOOF_WIN10_BUILD;
+		break;
+	case WinVerSpoofWin11:
+	default: // default case should always be at the highest win version
+		SpoofedVersion->MajorVersion	= KEX_SPOOF_WIN11_MAJOR;
+		SpoofedVersion->MinorVersion	= KEX_SPOOF_WIN11_MINOR;
+		SpoofedVersion->BuildNumber		= KEX_SPOOF_WIN11_BUILD;
+		break;
+	}
+}
 
 STATIC NTSTATUS NTAPI Ext_RtlGetVersion(
 	OUT	PRTL_OSVERSIONINFOEXW	Version)
@@ -96,6 +162,8 @@ STATIC NTSTATUS NTAPI Ext_RtlGetVersion(
 		// spoofed for .NET applications because it will break .NET.
 		//
 
+		KEXP_SPOOFED_VERSION SpoofedVersion;
+
 		Version->szCSDVersion[0] = '\0';
 
 		if (Version->dwOSVersionInfoSize == sizeof(RTL_OSVERSIONINFOEXW)) {
@@ -103,53 +171,28 @@ STATIC NTSTATUS NTAPI Ext_RtlGetVersion(
 			Version->wServicePackMinor = 0;
 		}
 
-		switch (KexData->IfeoParameters.WinVerSpoof) {
-		case WinVerSpoofWin7: // SP1
-			Version->dwMajorVersion		= 6;
-			Version->dwMinorVersion		= 1;
-			Version->dwBuildNumber		= 7601;
+		//
+		// 0061: the numbers come from KexpGetSpoofedVersion, which reads
+		// the KEX_SPOOF_* definitions shared with KxMi's file version
+		// spoof.
+		//
 
+		KexpGetSpoofedVersion(&SpoofedVersion);
+
+		Version->dwMajorVersion	= SpoofedVersion.MajorVersion;
+		Version->dwMinorVersion	= SpoofedVersion.MinorVersion;
+		Version->dwBuildNumber	= SpoofedVersion.BuildNumber;
+
+		if (SpoofedVersion.ServicePackName[0] != '\0') {
 			if (Version->dwOSVersionInfoSize == sizeof(RTL_OSVERSIONINFOEXW)) {
-				Version->wServicePackMajor	= 1;
-				Version->wServicePackMinor	= 0;
+				Version->wServicePackMajor	= HIBYTE(SpoofedVersion.ServicePack);
+				Version->wServicePackMinor	= LOBYTE(SpoofedVersion.ServicePack);
 			}
-			
+
 			StringCchCopy(
 				Version->szCSDVersion,
 				ARRAYSIZE(Version->szCSDVersion),
-				L"Service Pack 1");
-
-			break;
-		case WinVerSpoofWin8:
-			Version->dwMajorVersion		= 6;
-			Version->dwMinorVersion		= 2;
-			Version->dwBuildNumber		= 9200;
-			break;
-		case WinVerSpoofWin8Point1:
-			Version->dwMajorVersion		= 6;
-			Version->dwMinorVersion		= 3;
-			Version->dwBuildNumber		= 9600;
-			break;
-		case WinVerSpoofWin10:
-			Version->dwMajorVersion		= 10;
-			Version->dwMinorVersion		= 0;
-
-			//
-			// 0057: Win10 22H2 (19045), the final Windows 10 build. The
-			// previous value was 19044 (21H2). Everything above every
-			// common gate (19041) and below the danger zone - see the
-			// WinVerSpoofWin11 comment below for why this must never be
-			// raised to a Win11 22H2+ build (22621+).
-			//
-
-			Version->dwBuildNumber		= 19045;
-			break;
-		case WinVerSpoofWin11:
-		default:
-			Version->dwMajorVersion		= 10;
-			Version->dwMinorVersion		= 0;
-			Version->dwBuildNumber		= 22000;
-			break;
+				SpoofedVersion.ServicePackName);
 		}
 	}
 
@@ -202,10 +245,7 @@ VOID KexApplyVersionSpoof(
 	VOID)
 {
 	PPEB Peb;
-	ULONG MajorVersion;
-	ULONG MinorVersion;
-	USHORT BuildNumber;
-	USHORT CSDVersion;
+	KEXP_SPOOFED_VERSION SpoofedVersion;
 
 	if (KexData->IfeoParameters.WinVerSpoof == WinVerSpoofNone) {
 		KexLogDebugEvent(L"Not spoofing Windows version since it is not requested.");
@@ -247,61 +287,28 @@ VOID KexApplyVersionSpoof(
 	// service packs.
 	//
 
-	CSDVersion = 0;
 	RtlInitConstantUnicodeString(&CSDVersionUnicodeString, L"");
 
-	switch (KexData->IfeoParameters.WinVerSpoof) {
-	case WinVerSpoofWin7:
-		// Spoofing Windows 7 on Windows 7 is mainly meant for users of Win7 RTM,
-		// since there are some programs which require SP1.
-		MajorVersion = 6;
-		MinorVersion = 1;
-		BuildNumber = 7601;
-		CSDVersion = 0x100;
-		RtlInitConstantUnicodeString(&CSDVersionUnicodeString, L"Service Pack 1");
-		break;
-	case WinVerSpoofWin8:
-		MajorVersion = 6;
-		MinorVersion = 2;
-		BuildNumber = 9200;
-		break;
-	case WinVerSpoofWin8Point1:
-		MajorVersion = 6;
-		MinorVersion = 3;
-		BuildNumber = 9600;
-		break;
-	case WinVerSpoofWin10:
-		MajorVersion = 10;
-		MinorVersion = 0;
-		BuildNumber = 19045; // Win10 22H2 (final Windows 10 build) - 0057
-		break;
-	case WinVerSpoofWin11:
-	default: // default case should always be at the highest win version
-		MajorVersion = 10;
-		MinorVersion = 0;
+	//
+	// 0061: the numbers come from KexpGetSpoofedVersion, which reads the
+	// KEX_SPOOF_* definitions in KexDll.h - the same table KxMi's
+	// kernel32/kernelbase file version spoof uses, so the version APIs
+	// and the file version of kernel32 always agree. (The 0057 comments
+	// about never raising the Win10/Win11 builds past 19045/22000 now
+	// live with the KEX_SPOOF_* definitions in KexDll.h.)
+	//
 
-		//
-		// 0057: Win11 21H2 (22000) is deliberately the NEWEST build this
-		// option ever reports. Chromium's ShouldRemoveRedirectionBitmap()
-		// (viz/common/features.cc) requires Win11 22H2 - build 22621 - and
-		// switches translucent windows (menus) to a DirectComposition
-		// presentation which CHECK-crashes the GPU process when DComp is
-		// not really there (kxdx serves none). Reporting 22621/22631/26100
-		// to Chromium 159/160 brings back a worse version of the menu bug
-		// this series just fixed. Any newer-Win11 spoof also unlocks
-		// Win11-only API paths (DComp everywhere, XAML islands) which
-		// Windows 7 cannot serve.
-		//
+	KexpGetSpoofedVersion(&SpoofedVersion);
 
-		BuildNumber = 22000; // Win11 21H2 - do NOT raise past 22000 (0057)
-		break;
-	}
+	RtlInitConstantUnicodeString(
+		&CSDVersionUnicodeString,
+		SpoofedVersion.ServicePackName);
 
-	Peb->OSMajorVersion = MajorVersion;
-	Peb->OSMinorVersion = MinorVersion;
-	Peb->OSBuildNumber = BuildNumber;
-	Peb->OSCSDVersion = CSDVersion;
-	Peb->CSDVersion = CSDVersionUnicodeString;
+	Peb->OSMajorVersion		= SpoofedVersion.MajorVersion;
+	Peb->OSMinorVersion		= SpoofedVersion.MinorVersion;
+	Peb->OSBuildNumber		= (USHORT) SpoofedVersion.BuildNumber;
+	Peb->OSCSDVersion		= SpoofedVersion.ServicePack;
+	Peb->CSDVersion			= CSDVersionUnicodeString;
 
 	//
 	// RtlGetNtVersionNumbers has hard coded numbers, so we have to hook and
@@ -345,12 +352,12 @@ VOID KexApplyVersionSpoof(
 			&OldProtect);
 
 		if (NT_SUCCESS(Status)) {
-			SharedUserData->NtMajorVersion = MajorVersion;
-			SharedUserData->NtMinorVersion = MinorVersion;
+			SharedUserData->NtMajorVersion = SpoofedVersion.MajorVersion;
+			SharedUserData->NtMinorVersion = SpoofedVersion.MinorVersion;
 
-			if (MajorVersion >= 10) {
+			if (SpoofedVersion.MajorVersion >= 10) {
 				// win10+ only field, reserved in win7
-				SharedUserData->NtBuildNumber = BuildNumber;
+				SharedUserData->NtBuildNumber = SpoofedVersion.BuildNumber;
 			}
 
 			//

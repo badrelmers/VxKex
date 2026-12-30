@@ -233,6 +233,79 @@ typedef enum _KEX_WIN_VER_SPOOF {
 } TYPEDEF_TYPE_NAME(KEX_WIN_VER_SPOOF);
 
 //
+// 0061: The single source of truth for the numbers of every spoofed
+// Windows version. KexDll's version API spoof (KexDll/verspoof.c) and
+// KxMi's kernel32/kernelbase file version spoof for Chromium
+// (KxMi/verspoof.c) both take their numbers from these definitions, so
+// whichever OS the user picks in the VxKex GUI, every version surface
+// an application can read reports the same version.
+//
+// The fourth component of the file version (the UBR on Windows 10/11)
+// is a real released servicing level of the corresponding build, so a
+// spoofed version is one Microsoft actually shipped rather than an
+// impossible ".0":
+//
+//   Windows 10: 10.0.19045.2965 - KB5026361, May 2023 (19045 is the
+//                               final Windows 10 build, 22H2)
+//   Windows 11: 10.0.22000.3260 - Windows 11 release information (21H2)
+//
+// Windows 8/8.1 have no UBR; their file revision is the RTM .16384.
+//
+// NEVER raise the Win11 build past 22000: Chromium's
+// ShouldRemoveRedirectionBitmap() (components/viz/common/features.cc)
+// treats build 22621 and above as Win11 22H2 and switches translucent
+// windows (menus) to a DirectComposition presentation path which
+// CHECK-crashes the GPU process when DirectComposition is not really
+// available (kxdx serves none on Windows 7). Reporting 22621/22631/
+// 26100/26300 to Chromium 159+ stops it from starting at all. See the
+// 0057 changelog and the 0057/0061 analysis of the 26300 test.
+//
+
+#define KEX_SPOOF_WIN7_MAJOR					6
+#define KEX_SPOOF_WIN7_MINOR					1
+#define KEX_SPOOF_WIN7_BUILD					7601
+#define KEX_SPOOF_WIN7_UBR						0		// Win7 = the host: keep the real file version
+
+#define KEX_SPOOF_WIN8_MAJOR					6
+#define KEX_SPOOF_WIN8_MINOR					2
+#define KEX_SPOOF_WIN8_BUILD					9200
+#define KEX_SPOOF_WIN8_UBR						16384	// 6.2.9200.16384 (RTM)
+
+#define KEX_SPOOF_WIN8POINT1_MAJOR				6
+#define KEX_SPOOF_WIN8POINT1_MINOR				3
+#define KEX_SPOOF_WIN8POINT1_BUILD				9600
+#define KEX_SPOOF_WIN8POINT1_UBR				16384	// 6.3.9600.16384 (RTM)
+
+#define KEX_SPOOF_WIN10_MAJOR					10
+#define KEX_SPOOF_WIN10_MINOR					0
+#define KEX_SPOOF_WIN10_BUILD					19045	// Win10 22H2 - final Windows 10 build
+#define KEX_SPOOF_WIN10_UBR						2965	// KB5026361, May 2023
+
+#define KEX_SPOOF_WIN11_MAJOR					10
+#define KEX_SPOOF_WIN11_MINOR					0
+#define KEX_SPOOF_WIN11_BUILD					22000	// Win11 21H2 - do NOT raise past 22000 (see above)
+#define KEX_SPOOF_WIN11_UBR						3260
+
+//
+// Composite dwFileVersionMS / dwFileVersionLS values for the
+// VS_FIXEDFILEINFO of kernel32.dll/kernelbase.dll, as written by the
+// KxMi file version spoof. dwFileVersionMS packs (major, minor) and
+// dwFileVersionLS packs (build, UBR).
+//
+
+#define KEX_SPOOF_WIN8_FILEVERSION_MS			((KEX_SPOOF_WIN8_MAJOR << 16) | KEX_SPOOF_WIN8_MINOR)
+#define KEX_SPOOF_WIN8_FILEVERSION_LS			((KEX_SPOOF_WIN8_BUILD << 16) | KEX_SPOOF_WIN8_UBR)
+
+#define KEX_SPOOF_WIN8POINT1_FILEVERSION_MS		((KEX_SPOOF_WIN8POINT1_MAJOR << 16) | KEX_SPOOF_WIN8POINT1_MINOR)
+#define KEX_SPOOF_WIN8POINT1_FILEVERSION_LS		((KEX_SPOOF_WIN8POINT1_BUILD << 16) | KEX_SPOOF_WIN8POINT1_UBR)
+
+#define KEX_SPOOF_WIN10_FILEVERSION_MS			((KEX_SPOOF_WIN10_MAJOR << 16) | KEX_SPOOF_WIN10_MINOR)
+#define KEX_SPOOF_WIN10_FILEVERSION_LS			((KEX_SPOOF_WIN10_BUILD << 16) | KEX_SPOOF_WIN10_UBR)
+
+#define KEX_SPOOF_WIN11_FILEVERSION_MS			((KEX_SPOOF_WIN11_MAJOR << 16) | KEX_SPOOF_WIN11_MINOR)
+#define KEX_SPOOF_WIN11_FILEVERSION_LS			((KEX_SPOOF_WIN11_BUILD << 16) | KEX_SPOOF_WIN11_UBR)
+
+//
 // These variable names are present under the IFEO key for each executable
 // with a KEX_ prefix. For example:
 //

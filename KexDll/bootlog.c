@@ -51,6 +51,10 @@
 //     naming scheme - instead of a bare <pid>.txt, so the traces stand
 //     out next to the .vxl logs. Version 2423.
 //
+//     0061: the banner version now comes from vautogen (KEX_VERSION_STR,
+//     via NEED_VERSION_DEFS) instead of a hardcoded string, so it always
+//     matches the build.
+//
 // Author:
 //
 //     badrelmers (27-Dec-2026)
@@ -60,6 +64,13 @@
 //     Any.
 //
 ///////////////////////////////////////////////////////////////////////////////
+
+//
+// 0061: KEX_VERSION_STR (vautogen) is used for the banner below; see
+// KexVer.h for why this define must come before any includes.
+//
+
+#define NEED_VERSION_DEFS
 
 #include "buildcfg.h"
 #include "kexdllp.h"
@@ -328,11 +339,13 @@ STATIC NTSTATUS KexpBootOpenLogFile(VOID)
 
 	//
 	// First line: version banner, so every bootstrap file is
-	// self-identifying.
+	// self-identifying. 0061: the version comes from vautogen's
+	// KEX_VERSION_STR, so the banner always matches the build without
+	// editing this file.
 	//
 
 	RtlInitConstantAnsiString(&BannerLine,
-		"VxKex 1.2.3.2424 bootstrap trace (0059)\r\n");
+		"VxKex " KEX_VERSION_STR " bootstrap trace (0059)\r\n");
 	KexpBootWriteLine(&BannerLine);
 
 	//
