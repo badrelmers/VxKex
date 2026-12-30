@@ -3733,3 +3733,73 @@ whole solution.** After installing, Chromium applications will report
 warning disappears from new logs.
 
 by badrelmers
+
+## 0058 (30-Dec-2026): Chromium 161+ GPU compositing restored — --disable-direct-composition appended automatically to every Chromium process's command line
+
+**What the 2421 round proved (from the user's Chromium 161.0.8219.0 logs -
+the first round with GPU-process visibility, thanks to 0053).** Seven
+gpu-process vxl files exist. Six of them each end the same way: one
+`KxDx/dcomp.c:41 Unimplemented function called` (DCompositionCreateDevice3
+answering E_NOINTERFACE) followed by a symsrv.dll probe - dbghelp
+resolving symbols while crashpad writes the crash dump - i.e. the GPU
+process died at Chromium 161's `CHECK_EQ(hr, S_OK)` in
+TryInitializeDirectComposition. The seventh GPU process was launched by
+Chromium's last-resort fallback with `--use-gl=disabled`: **the whole
+session runs without GPU rendering** (pages, video and WebGL all
+software). The translucent-window guard (0055) is active in each GPU
+process - it never got a swap chain to refuse.
+
+**The fix.** Chromium 161's TryInitializeDirectComposition checks
+`--disable-direct-composition` BEFORE every CHECK and returns cleanly,
+leaving the GPU process on the pre-161 presentation path - the ANGLE
+window surface + legacy swap chain through the real dxgi, which works on
+Windows 7 with GPU compositing (the 159 behavior; translucent windows
+covered by the 0055 guard). The same switch check exists in 159/160
+(where it merely skips an init that already fails gracefully), and the
+switch is on Chromium's own browser→GPU propagation list
+(kGLSwitchesCopiedFromGpuProcessHostArray), so passing it by hand works
+too.
+
+`KexDll/ashcrsup.c` now appends `--disable-direct-composition` to the
+command line of EVERY Chromium process automatically (a new
+`AshAppendCommandLineSwitch` helper, called from
+`AshSetIsChromiumProcess`, which fires from the EXE-export detection
+during KexDll's DllMain - before any Chrome code parses the command
+line; gated on DisableAppSpecific; skipped if the switch is already
+present). Mechanism: the PEB's
+RTL_USER_PROCESS_PARAMETERS.CommandLine is rewritten to a fresh
+process-heap buffer holding "<old> --disable-direct-composition".
+GetCommandLineW on Windows 7 reads the PEB per call (the cached
+BaseUnicodeCommand behavior arrived with Windows 10's kernelbase), and
+Chromium parses the command line in main(), long after this runs. The
+old buffer is deliberately leaked (a few hundred bytes - freeing it
+would race anything still holding a pointer into it).
+
+On Electron/CEF applications the same injection applies (same
+detection); on Chromium 110..160 it is a harmless no-op of the same
+semantics ("this machine has no DirectComposition").
+
+**Expected behavior after 2422.** Chromium 161+ runs with GPU
+compositing again (chrome://gpu shows hardware acceleration; video
+decode and WebGL return to the GPU). Each Chromium process's vxl logs
+`Appended the --disable-direct-composition switch to this process's
+command line`. The menu rendering stays correct: without DComp,
+translucent windows take the same software path as before, and the 0055
+guard remains in place.
+
+**Honest limits.** If a future Chromium removes the switch check and
+CHECKs unconditionally, this fix stops working and 161+ falls back to
+software again; genuinely implementing DirectComposition on Windows 7 is
+not possible from user mode (the DWM of Windows 7 has no DComp
+compositor protocol). The 22000 version cap from 0057 is unaffected -
+it protects the 159/160 menu path and remains correct.
+
+**Version 2422.** Files changed: `KexDll/ashcrsup.c` (the helper + the
+call + revision history), `vautogen.ini`/`vautogen.h` (2422),
+changelog (this entry).
+
+**Rebuild: KexDll changes → rebuild the whole solution.** Test Chromium
+161 x64 with no flags; check chrome://gpu for the compositing status and
+play a video.
+
+by badrelmers
