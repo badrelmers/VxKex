@@ -55,6 +55,16 @@
 //     via NEED_VERSION_DEFS) instead of a hardcoded string, so it always
 //     matches the build.
 //
+//     0064: the file name is finally assembled correctly. Since 0046 the
+//     PID was converted with RtlIntegerToUnicodeString called on the
+//     same UNICODE_STRING that already held the directory and prefix -
+//     but that routine writes at the START of the buffer, clobbering
+//     everything, so the file was created as a relative <pid>.txt in
+//     the current directory (the user saw exactly that from 0046
+//     through 0063). The conversion now goes through the
+//     KexRtlAdvanceUnicodeString/KexRtlRetreatUnicodeString idiom
+//     logging.c uses, and MaximumLength is in bytes.
+//
 // Author:
 //
 //     badrelmers (27-Dec-2026)
@@ -188,6 +198,7 @@ STATIC NTSTATUS KexpBootOpenLogFile(VOID)
 	ANSI_STRING BannerLine;
 	ANSI_STRING EarlyLine;
 	ULONG FlushIndex;
+	USHORT PidLength;
 	NTSTATUS Status;
 
 	if (KexpBootLogAttempted) {
@@ -277,18 +288,37 @@ STATIC NTSTATUS KexpBootOpenLogFile(VOID)
 	//
 	// Assemble <LogDir>\kexboot-<pid>.txt - same folder as the .vxl files,
 	// with the "kexboot-" prefix (0059) so the trace files stand out next
-	// to the .vxl logs instead of being a bare <pid>.txt whose name says
-	// nothing about what produced it.
+	// to the .vxl logs.
+	//
+	// 0064: RtlIntegerToUnicodeString does NOT append - it writes the
+	// digits at the START of the destination buffer and resets Length,
+	// clobbering everything already assembled there. The 0046-0063 code
+	// called it on the same UNICODE_STRING that already held the log
+	// directory and the prefix, so the assembled name was silently
+	// reduced to "<pid>.txt" - a RELATIVE path, which NtCreateFile
+	// resolves against the process's CURRENT directory. That is exactly
+	// what the user observed ever since 0046: bare <pid>.txt files
+	// appearing in the application's folder instead of kexboot-<pid>.txt
+	// in the log directory. The PID digits are now converted through the
+	// same KexRtlAdvanceUnicodeString / KexRtlRetreatUnicodeString idiom
+	// logging.c uses for the vxl file name, and MaximumLength is set in
+	// BYTES (sizeof) as UNICODE_STRING requires - not in characters
+	// (ARRAYSIZE), which silently halved the capacity.
 	//
 
-	RtlInitEmptyUnicodeString(&FileName, FileNameBuffer, ARRAYSIZE(FileNameBuffer));
+	RtlInitEmptyUnicodeString(&FileName, FileNameBuffer, sizeof(FileNameBuffer));
 	RtlAppendUnicodeStringToString(&FileName, &KexData->LogDir);
 	RtlAppendUnicodeToString(&FileName, L"\\kexboot-");
+
+	PidLength = FileName.Length;
+	KexRtlAdvanceUnicodeString(&FileName, PidLength);
 
 	Status = RtlIntegerToUnicodeString(
 		(ULONG) NtCurrentTeb()->ClientId.UniqueProcess,
 		10,
 		&FileName);
+
+	KexRtlRetreatUnicodeString(&FileName, PidLength);
 
 	if (!NT_SUCCESS(Status)) {
 		return Status;

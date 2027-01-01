@@ -4111,3 +4111,79 @@ open chrome://gpu - the Operating system line and the kernel32 line
 must show the same four numbers (10.0.19045.2965 twice).
 
 by badrelmers
+
+---
+
+## 0064 - kexboot-<pid>.txt finally lands in the log directory; LNK4197/LNK4210 cleaned; the Win10-spoof crash analyzed (vautogen auto-increments - no manual bump)
+
+**The bootlog file name, root-caused at last.** The user's attachment
+contained the actual stray files: `<pid>.txt` in the Chrome folder, first
+line "VxKex 1.2.3.2427 bootstrap trace (0059)" - so the NEW code was
+running, yet the name and location were wrong. The cause has been there
+since 0046: `RtlIntegerToUnicodeString` does NOT append - it writes the
+digits at the START of the destination buffer and resets Length,
+clobbering everything already assembled. The name assembly appended the
+log directory and "\kexboot-" first and then converted the PID into the
+SAME UNICODE_STRING - silently reducing the name to "<pid>.txt", a
+RELATIVE path that NtCreateFile resolves against the process's current
+directory. The repo itself held the proof: logging.c wraps the very
+same call in KexRtlAdvanceUnicodeString/KexRtlRetreatUnicodeString
+exactly because of this behavior - the 0046 code omitted the wrapper.
+Fixed with the same idiom; MaximumLength is now set in BYTES (sizeof)
+instead of characters (ARRAYSIZE), which had silently halved the buffer
+capacity. After this patch the traces appear as
+`<LogDir>\kexboot-<pid>.txt` next to the .vxl files - the 0046 promise,
+six patches late.
+
+**LNK4197 (kxbase, all four configs).** InitializeCriticalSectionEx was
+exported twice: as the real implementation (synch.c via kxbase.def,
+Ext_InitializeCriticalSectionEx) AND as a forwarder pragma in
+forwards.c. Duplicate export -> LNK4197 "using first specification" -
+and had the forwarder won, kxbase would hand out kernel32
+initialization for a function Win7's kernel32 does not export. The
+forwarder is gone; the real implementation stays.
+
+**LNK4210 (KexConPTY).** The agent uses a custom CRT-free entry point
+(EntryPoint), so the static initializers in the .CRT section that
+LIBCMT's cpu_disp.obj carries would never run - the linker warns about
+exactly that. Those initializers never ran before either (the custom
+entry skipped them), so the fix is
+`/merge:.CRT=.rdata` in the vcxproj: the section no longer exists in
+the final image, behavior is unchanged, and the warning is gone.
+
+**The Win10-spoof crash - what the evidence says so far.** With the
+version spoof set to Windows 10, the browser crashes with C0000005
+(null-ish pointer 0x12D82) in chrome.dll+0x16A2D7F, ~1 second into
+startup, right after the AAD/enterprise checks, before COM init and
+before any child process. The crashpad dump (9868) shows a 15-frame
+chain entirely inside chrome.dll. The four captured runs now line up
+as:
+
+| run  | spoof      | strong | result                          |
+|------|------------|--------|---------------------------------|
+| l4   | none       | off    | works                           |
+| l5   | none       | off    | browser runs (161)              |
+| l6   | Win11 26300| off    | dies at the same point          |
+| l7   | Win10 19045| 0x3    | C0000005 at the same point      |
+
+So Chrome 159 dies at the same early point whenever the API-level
+version spoof is active, at ANY build number - 19045 is below every
+Win11 22H2 gate, so the 22H2-gate theory from the 26300 round is dead.
+l6 predates the 0058-0063 changes, so this is NOT a regression from
+this patch series - Chrome + API version spoof has never worked in any
+captured run (which is presumably why upstream built the kernel32
+file-version spoof in KxMi in the first place: Chromium 118+ can be
+satisfied WITHOUT the API-level spoof). No KxMi/UBR spoof events fired
+before the crash, so the death happens before Chromium's normal
+version queries - something reads the spoofed version very early
+(GetVersionEx/VerifyVersionInfo read the patched PEB directly) and
+takes a path that null-crashes. Identifying the exact function needs
+the chrome.dll binary (no public symbols exist for branded Chrome
+159); see the reply for the two 5-minute ways to pin it.
+
+**Files changed:** KexDll/bootlog.c (name assembly + comment + revision
+history), 01-Extended DLLs/KxBase/forwards.c (forwarder removed),
+KexConPTY/KexConPTY.vcxproj (/merge:.CRT=.rdata x4), changelog (this
+entry). vautogen not touched (it now auto-increments in the build).
+
+by badrelmers

@@ -768,7 +768,12 @@
 #pragma comment(linker, "/EXPORT:InitializeContext=kernel32.InitializeContext")
 //#pragma comment(linker, "/EXPORT:InitializeCriticalSection=kernel32.InitializeCriticalSection")
 #pragma comment(linker, "/EXPORT:InitializeCriticalSectionAndSpinCount=kernel32.InitializeCriticalSectionAndSpinCount")
-#pragma comment(linker, "/EXPORT:InitializeCriticalSectionEx=kernel32.InitializeCriticalSectionEx")
+// 0064: InitializeCriticalSectionEx is a real kxbase implementation
+// (synch.c, exported through kxbase.def as Ext_InitializeCriticalSectionEx).
+// Forwarding it as well produced LNK4197 (export specified multiple times)
+// and, worse, if the forwarder had won, kxbase would hand out a kernel32
+// forwarder for a function Windows 7's kernel32 does not export.
+//#pragma comment(linker, "/EXPORT:InitializeCriticalSectionEx=kernel32.InitializeCriticalSectionEx")
 #pragma comment(linker, "/EXPORT:InitializeProcThreadAttributeList=kernel32.InitializeProcThreadAttributeList")
 #pragma comment(linker, "/EXPORT:InitializeSListHead=kernel32.InitializeSListHead")
 #pragma comment(linker, "/EXPORT:InitializeSRWLock=kernel32.InitializeSRWLock")

@@ -107,6 +107,12 @@
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <EntryPointSymbol>EntryPoint</EntryPointSymbol>
+      <!-- 0064: LNK4210 fix - the custom CRT-free entry point never runs static
+           initializers, so the .CRT section that LIBCMT's cpu_disp.obj carries
+           would sit unhandled in the image (and the linker warns about it).
+           Merging it into .rdata removes the section; behavior is unchanged
+           because those initializers never ran with the custom entry anyway. -->
+      <AdditionalOptions>/merge:.CRT=.rdata %(AdditionalOptions)</AdditionalOptions>
       <SetChecksum>true</SetChecksum>
       <OptimizeReferences>true</OptimizeReferences>
     </Link>
@@ -138,6 +144,12 @@
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <EntryPointSymbol>EntryPoint</EntryPointSymbol>
+      <!-- 0064: LNK4210 fix - the custom CRT-free entry point never runs static
+           initializers, so the .CRT section that LIBCMT's cpu_disp.obj carries
+           would sit unhandled in the image (and the linker warns about it).
+           Merging it into .rdata removes the section; behavior is unchanged
+           because those initializers never ran with the custom entry anyway. -->
+      <AdditionalOptions>/merge:.CRT=.rdata %(AdditionalOptions)</AdditionalOptions>
       <SetChecksum>true</SetChecksum>
       <OptimizeReferences>true</OptimizeReferences>
     </Link>
@@ -173,6 +185,12 @@
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <EntryPointSymbol>EntryPoint</EntryPointSymbol>
+      <!-- 0064: LNK4210 fix - the custom CRT-free entry point never runs static
+           initializers, so the .CRT section that LIBCMT's cpu_disp.obj carries
+           would sit unhandled in the image (and the linker warns about it).
+           Merging it into .rdata removes the section; behavior is unchanged
+           because those initializers never ran with the custom entry anyway. -->
+      <AdditionalOptions>/merge:.CRT=.rdata %(AdditionalOptions)</AdditionalOptions>
       <SetChecksum>true</SetChecksum>
     </Link>
     <ResourceCompile>
@@ -207,6 +225,12 @@
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <EntryPointSymbol>EntryPoint</EntryPointSymbol>
+      <!-- 0064: LNK4210 fix - the custom CRT-free entry point never runs static
+           initializers, so the .CRT section that LIBCMT's cpu_disp.obj carries
+           would sit unhandled in the image (and the linker warns about it).
+           Merging it into .rdata removes the section; behavior is unchanged
+           because those initializers never ran with the custom entry anyway. -->
+      <AdditionalOptions>/merge:.CRT=.rdata %(AdditionalOptions)</AdditionalOptions>
       <SetChecksum>true</SetChecksum>
     </Link>
     <ResourceCompile>
