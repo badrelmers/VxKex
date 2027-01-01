@@ -184,12 +184,23 @@ if %errorlevel% neq 0 (
 del Archive.7z
 
 REM Now auto-increment the build number, but only for debug builds.
+REM NOTE: vautogen must run OUTSIDE any ( ) block. Inside a block,
+REM %errorlevel% is expanded when the block is PARSED, i.e. BEFORE
+REM vautogen.exe runs, so the old "if %errorlevel% neq 0" check inside
+REM the block never fired and a vautogen failure was invisible here.
 
-if %DBGREL%==Debug (
-	"..\..\01-Development Utilities\vautogen\vautogen.exe"
-
-	if %errorlevel% neq 0 (
-		pause
-		exit %errorlevel%
-	)
+if %DBGREL%==Debug "..\..\01-Development Utilities\vautogen\vautogen.exe"
+REM alternative, script version with real error messages (no VS2010 debug CRT needed):
+REM powershell -NoProfile -ExecutionPolicy Bypass -File "..\..\01-Development Utilities\vautogen\vautogen.ps1"
+if %errorlevel% neq 0 (
+	echo.
+	echo ERROR: vautogen failed with errorlevel %errorlevel%
+	echo 1 = could not OPEN ..\..\00-Common Headers\vautogen.h
+	echo     most likely: read-only attribute, or the file is locked
+	echo     by an editor / antivirus at this moment
+	echo 2 = could not WRITE the header file
+	echo vautogen.ini was already incremented, but vautogen.h was NOT regenerated.
+	echo.
+	pause
+	exit %errorlevel%
 )

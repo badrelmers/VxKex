@@ -13,6 +13,7 @@ ipch/
 Debug/
 Release/
 x64/
+build_output/
 
 # Always override global x64 ignore
 !/02-Prebuilt DLLs/
