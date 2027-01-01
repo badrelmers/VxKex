@@ -4036,3 +4036,78 @@ assignments from the KexDll.h table plus a switch, reviewed against
 /W3 /WX.
 
 by badrelmers
+
+---
+
+## 0063 - the UBR registry strong spoof, the file version spoof for every application, and the 118+ documentation (2427)
+
+**The UBR registry spoof (strong spoofing, as requested).** No, the
+registry value cannot simply be overwritten - HKLM\SOFTWARE\Microsoft\
+Windows NT\CurrentVersion\UBR is real machine state: writing it needs
+admin rights, affects every user and every program on the machine
+(including Windows servicing itself), and is permanent. The value is
+therefore INTERCEPTED, and gated on the existing strong-spoofing option:
+upstream reserved the `KEX_STRONGSPOOF_REGISTRY` bit (2) years ago and
+left a TODO; the VxKex GUI's "strong version spoof" checkbox already
+writes both bits. `KxAdvapi/regqval.c` (which every application's
+RegQueryValueExW already flows through, since ADVAPI32.dll is rewritten
+to kxadvapi) now answers a query for the `UBR` value on the
+CurrentVersion key (64-bit view or Wow6432Node mirror, matched by
+NtQueryKey name suffix) with the servicing level of the spoofed version
+- `KEX_SPOOF_WIN10_UBR` (2965) or `KEX_SPOOF_WIN11_UBR` (3260) - when
+the registry strong-spoof bit is set. Windows modules are exempt
+(AshModuleIsWindowsModule, the same rule as the version API spoof), and
+Windows 8/8.1/None/Win7 choices leave the real value alone (there is no
+UBR concept to spoof for those). With Win10 spoof + strong spoofing,
+chrome://gpu now reads e.g. "Windows NT 10.0.19045.2965 (kernel32
+10.0.19045.2965)" - every number agrees, all of them real released
+values. `KexApplyVersionSpoof` logs that the registry spoof is active
+(the old TODO is gone).
+
+**The file version spoof is now for every application.** The
+kernel32/kernelbase file-version spoof in `KxMi/verspoof.c` was
+Chromium-only (a 1.1.x APPSPECIFICHACK). It now applies to every
+process with a version spoof selected, so an application sees the same
+version from the version APIs, the PEB, SharedUserData and kernel32's
+file version no matter which one it asks. Two safety properties are
+kept: Windows modules are exempt (system code reading kernel32's version
+sees the real thing - VxKex does not lie to Windows itself), and with
+no spoof / the Windows 7 choice the real file version is untouched. The
+DisableAppSpecific gate is dropped along with the Chromium gate - this
+is version spoofing, not an app-specific hack, exactly like the PEB
+spoof. The spoof also now covers `GetFileVersionInfoA` and
+`GetFileVersionInfoExW` (previously plain forwarders that bypassed it),
+so an application cannot see one version through the W entry point and
+a different one through A/ExW. The three entry points share one helper
+(KxMiGetSpoofedFileVersion + KxMiPatchFileVersionInfo); the numbers come
+from the same KEX_SPOOF_* table as everything else.
+
+**The 118+ documentation.** The Application Compatibility List docx now
+says in both the Google Chrome and the Chromium entries: versions 118
+and newer need the VxKex version spoof set to Windows 10 (or Windows
+11), because Chromium 118+ reads the OS version from kernel32.dll's
+file version and treats Windows 7 as unsupported without the spoof.
+
+**Note on scope.** An application that calls RegQueryValueExW through an
+api-ms-* API set that resolves to kxbase (not kxadvapi) bypasses the UBR
+spoof (kxbase's RegQueryValueExW is a kernel32 forwarder, upstream
+behavior, unchanged); every import of ADVAPI32.dll - including
+Chromium's - goes through kxadvapi and is covered. Applications that
+parse kernel32's version resource on disk (rather than through
+GetFileVersionInfo) are not spoofed - same as before.
+
+**Version 2427.** Files changed: `01-Extended DLLs/KxAdvapi/regqval.c`
+(the UBR spoof + the CurrentVersion key check), `01-Extended DLLs/
+KxMi/verspoof.c` (globalized, A/ExW coverage, shared helper, Windows
+module exemption), `01-Extended DLLs/KxMi/kxmi.def` + `forwards.c` (the
+two new real entry points), `KexDll/verspoof.c` (registry strong spoof
+event, TODO removed), `00-Documentation/Application Compatibility
+List.docx` (Chrome + Chromium 118+ notes), `vautogen.ini`/`vautogen.h`
+(2427), changelog (this entry).
+
+**Rebuild: KexDll + KxAdvapi + KxMi -> rebuild the whole solution.**
+Test: enable strong version spoof + Windows 10 spoof for chrome.exe,
+open chrome://gpu - the Operating system line and the kernel32 line
+must show the same four numbers (10.0.19045.2965 twice).
+
+by badrelmers

@@ -397,6 +397,23 @@ VOID KexApplyVersionSpoof(
 	}
 	
 	//
-	// TODO: Implement registry strong spoofing.
+	// 0063: registry strong spoofing is implemented in kxadvapi
+	// (KxAdvapi/regqval.c, Ext_RegQueryValueExW): with the
+	// KEX_STRONGSPOOF_REGISTRY bit set, a query for the UBR value on the
+	// CurrentVersion key from a non-Windows module reports the spoofed
+	// servicing level (KEX_SPOOF_WIN10_UBR / KEX_SPOOF_WIN11_UBR)
+	// instead of the host's real one, so the registry-derived fourth
+	// version component agrees with the version APIs and the kernel32
+	// file version. There is nothing to patch here at DllMain time; the
+	// check happens per query. Say it is active so a vxl log shows why
+	// an application sees a different UBR than the real machine.
 	//
+
+	if (KexData->IfeoParameters.StrongVersionSpoof & KEX_STRONGSPOOF_REGISTRY) {
+		KexLogInformationEvent(
+			L"Registry strong spoof active: UBR reads on the CurrentVersion "
+			L"key will report the servicing level of the spoofed Windows "
+			L"version instead of the host's real one.");
+	}
+
 }

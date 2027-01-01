@@ -13,6 +13,8 @@ EXPORTS
         GetAppContainerRegistryLocation
 
         ;; verspoof.c
+        GetFileVersionInfoA                                                     = Ext_GetFileVersionInfoA
+        GetFileVersionInfoExW                                                   = Ext_GetFileVersionInfoExW
         GetFileVersionInfoW                                                     = Ext_GetFileVersionInfoW
 
         ;; wldp.c
