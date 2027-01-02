@@ -184,6 +184,8 @@ KXBASEAPI FARPROC WINAPI Ext_GetProcAddress(
 	IN	HMODULE	ModuleHandle,
 	IN	PCSTR	ProcedureName)
 {
+	FARPROC ProcedureAddress;
+
 	//
 	// Hide VirtualAlloc2 from code which uses dynamic linking.
 	// Most apps which want VirtualAlloc2 want to use the placeholder API
@@ -213,8 +215,6 @@ KXBASEAPI FARPROC WINAPI Ext_GetProcAddress(
 			if ((ULONG_PTR) ProcedureName ==
 				(ULONG_PTR) UxThemeOrdinalExports[Index].Ordinal) {
 
-				FARPROC ProcedureAddress;
-
 				ProcedureAddress = GetProcAddress(
 					ModuleHandle,
 					UxThemeOrdinalExports[Index].ExportName);
@@ -235,9 +235,77 @@ KXBASEAPI FARPROC WINAPI Ext_GetProcAddress(
 				break;
 			}
 		}
+
+		//
+		// 0067: an ordinal query which is not one of the four translated
+		// uxtheme ordinals must not be answered from KxUser's auto-assigned
+		// forwarder ordinals - those are unrelated functions with arbitrary
+		// calling conventions, and calling one corrupts the caller's stack
+		// (the Chrome version-spoof crash was exactly that; see the 0066
+		// comment above). KxUser is identified by probing for a named export
+		// only KxUser has - GetDpiForSystem, which the Windows 7 user32
+		// predates and no other module serves. The probe failing means the
+		// module is not KxUser and the ordinal lookup proceeds unchanged
+		// (e.g. against the genuine ntdll or the genuine user32).
+		//
+		// Ordinal 2521 is exempt: KxUser genuinely exports
+		// GetProcessUIContextInformation there (kxuser.def, NONAME), so the
+		// plain ordinal lookup below answers it correctly.
+		//
+
+		if (ProcedureName != NULL &&
+			(ULONG_PTR) ProcedureName != 2521 &&
+			GetProcAddress(ModuleHandle, "GetDpiForSystem") != NULL) {
+
+			KexLogInformationEvent(
+				L"Refused to resolve ordinal %lu from KxUser: the ordinal "
+				L"falls into KxUser's auto-assigned forwarder range, whose "
+				L"functions have unrelated calling conventions. Returning "
+				L"NULL so the caller keeps its failure path.",
+				(ULONG) (ULONG_PTR) ProcedureName);
+
+			SetLastError(ERROR_PROC_NOT_FOUND);
+			return NULL;
+		}
 	}
 
-	return GetProcAddress(ModuleHandle, ProcedureName);
+	ProcedureAddress = GetProcAddress(ModuleHandle, ProcedureName);
+
+	//
+	// 0067: the Chromium compatibility hack in Ext_GetModuleHandleW hands
+	// Chromium processes the GENUINE ntdll for "ntdll.dll" (their sandbox
+	// machinery cannot cope with KxNt's export forwarders). The genuine
+	// Windows 7 ntdll lacks the Windows 8.1+/10 exports those processes
+	// then resolve dynamically - RtlGetDeviceFamilyInfoEnum, which
+	// Chrome 159 resolves on its Windows-11 tablet-mode path
+	// (base/win/win_util.cc, PCHECK), being the one that crashed the
+	// Windows 11 spoof. KexDll implements those exports and KxNt forwards
+	// to them, so when a NAME lookup against the genuine ntdll fails, the
+	// same name is answered from KexDll - exactly what the query would
+	// have received through KxNt without the hack.
+	//
+
+	if (ProcedureAddress == NULL &&
+		ModuleHandle == (HMODULE) KexData->SystemDllBase &&
+		(ULONG_PTR) ProcedureName > 0xFFFF) {
+
+		ProcedureAddress = GetProcAddress(
+			(HMODULE) KexData->KexDllBase,
+			ProcedureName);
+
+		if (ProcedureAddress != NULL) {
+			KexLogInformationEvent(
+				L"Served the Windows 8+/10 export \"%hs\" from KexDll for a "
+				L"query against the genuine ntdll (the Chromium compatibility "
+				L"hack in GetModuleHandle hands Chromium processes the real "
+				L"ntdll, which predates these exports).",
+				ProcedureName);
+
+			return ProcedureAddress;
+		}
+	}
+
+	return ProcedureAddress;
 }
 
 KXBASEAPI HMODULE WINAPI LoadPackagedLibrary(

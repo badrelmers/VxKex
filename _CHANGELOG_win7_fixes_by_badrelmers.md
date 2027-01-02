@@ -4345,3 +4345,83 @@ Chrome/Chromium entries: the spoof works again), changelog (this
 entry). vautogen not touched.
 
 by badrelmers
+
+## 0067 - the Windows 11 spoof crash of Chrome fixed; the kernel32 file version follows the GUI choice again; Chrome/Chromium merged into one doc entry; unknown KxUser ordinals refused (vautogen auto-increments - no manual bump)
+
+**The Windows 11 spoof crash (root cause found in the crashpad dump +
+the Chromium 159 source):** with the version spoof set to Windows 11,
+Chrome 159 died with a deliberate CHECK crash
+(`FATAL:base\win\win_util.cc:477] Check failed: . : The specified
+procedure could not be found. (0x7F)` recovered from the dump's stack).
+Line 477 is `PCHECK(get_device_family_info_fn)` in
+`IsDeviceFormConvertible()`: Chrome resolves
+`RtlGetDeviceFamilyInfoEnum` (a Windows 8.1+/10 ntdll export) from
+`GetModuleHandle(L"ntdll.dll")` on its `IsWindows11TabletMode()` path -
+that path only runs when the reported version is Windows 11, which is
+why the Windows 10 spoof worked fine. KexDll implements the export and
+KxNt forwards to it, but the request never reached either:
+Ext_GetModuleHandleW's Chromium compatibility hack deliberately hands
+Chromium processes the GENUINE ntdll (their sandbox machinery cannot
+cope with KxNt's export forwarders), and the genuine Windows 7 ntdll
+predates the export.
+
+**The fix (KxBase/module.c, Ext_GetProcAddress):** when a NAME lookup
+against the genuine ntdll fails, the same name is answered from
+KexDll - exactly what the query would have received through KxNt
+without the hack. `RtlGetDeviceFamilyInfoEnum` then resolves, the
+PCHECK passes, and the device form query answers "desktop" (KexDll's
+implementation), so Chrome's tablet-mode detection concludes "not a
+tablet" - correct for a desktop machine. The rest of the Win11 path
+was audited against the Chromium source and uses only Windows 7-safe
+APIs (GetSystemMetrics, QueryDisplayConfig).
+
+**The 0065 behavior reverted:** the kernel32/kernelbase file version
+spoof follows the GUI choice exactly again, with no
+application-specific exceptions. 0065 had made the "no spoof" choice
+report a Windows 10 file version to Chromium processes; per the
+maintainer's decision that is gone - a spoof the user did not select
+must not be reported. The consequence is documented in the Application
+Compatibility List instead: Chromium 118+ users must select a version
+spoof (Windows 10 or Windows 11 - both work with 0066/0067).
+
+**The Application Compatibility List entry rewritten:** Chrome and
+Chromium are now one entry ("Chromium / Google Chrome (including
+Ungoogled)"), written for end users - which versions work out of the
+box, which need the version spoof (118+), which need
+--disable-direct-composition (161+), how to verify GPU usage via
+chrome://gpu, and the Chromium 158.x Aero note. No patch numbers or
+implementation details in the document anymore.
+
+**The residual ordinal hazard (decided and implemented):** 0066 left
+KxUser's ~2350 auto-assigned forwarder ordinals as an arbitrary space -
+any ordinal-based GetProcAddress against a redirected DLL could return
+an unrelated function with an unmatched calling convention (the exact
+mechanism of the 0066 crash). Two options existed: pinning every
+forwarder at a high ordinal base, or refusing unknown ordinals.
+Pinning was rejected: the ordinals would be wiped every time
+KexExprt regenerates forwards.c, the diff touches 2350 lines, and the
+ordinals would still be arbitrary - just further away. Implemented
+instead, in Ext_GetProcAddress: an ordinal query which is not one of
+the four translated uxtheme ordinals and not KxUser's genuine pinned
+ordinal 2521 (GetProcessUIContextInformation, NONAME) is REFUSED when
+the module is KxUser (identified by probing for GetDpiForSystem, an
+export only KxUser has on this system) - returning NULL with
+ERROR_PROC_NOT_FOUND, the clean failure every caller already handles.
+Unknown ordinals can no longer resolve to wrong functions; lookups
+against any other module are untouched. This cannot break the working
+Windows 10 spoof configuration: the four dark-mode ordinals are
+translated before the guard, and name lookups never reach it.
+
+**Verification after building:** Chrome 159 with the Windows 11 spoof
+selected must start (and the Windows 10 spoof must keep working); the
+vxl log shows "Served the Windows 8+/10 export" for
+RtlGetDeviceFamilyInfoEnum and possibly "Refused to resolve ordinal"
+lines if something probes unknown KxUser ordinals.
+
+**Files changed:** 01-Extended DLLs/KxBase/module.c (the genuine-ntdll
+KexDll fallback + the unknown-ordinal refusal in Ext_GetProcAddress +
+revision note), 01-Extended DLLs/KxMi/verspoof.c (0065 revert + 0067
+comment), 00-Documentation/Application Compatibility List.docx (merged
+entry), changelog (this entry). vautogen not touched.
+
+by badrelmers
