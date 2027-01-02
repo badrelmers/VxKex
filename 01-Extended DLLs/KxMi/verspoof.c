@@ -33,19 +33,49 @@
 // build (Win10 19045.2965 - KB5026361; Win11 22000.3260), so the
 // reported version is one Microsoft actually shipped. With no spoof
 // selected - or the Windows 7 choice, where the host's real file version
-// is already the right answer - the real file version is left untouched.
+// is already the right answer - the real file version is left untouched
+// (except for Chromium processes; see the 0065 note below).
 //
 // 0063: the spoof also covers GetFileVersionInfoA and
 // GetFileVersionInfoExW (forwarders to the real version.dll before) -
 // applications must not see one version through the W entry point and a
 // different one through the A/ExW entry points.
 //
+// 0065: the "no spoof" and "Windows 7" choices report a Windows 10
+// file version to Chromium processes again (the pre-0061 behavior,
+// gated on KEXDATA_FLAG_CHROMIUM). Chromium 118+ reads its
+// hard-required "Windows 10 or later" from this file version; with the
+// fully-real version it reported between 0061 and 0064, every
+// Chromium 118+ browser fails to start under a "no spoof"
+// configuration that used to work. Other applications keep seeing the
+// real version when no spoof is selected.
+//
 
 //
 // Map the GUI's WinVerSpoof choice to the file version to report.
-// Returns FALSE when the file version should be left alone (no spoof,
-// or the Windows 7 choice where the host's real version is already
-// correct).
+// Returns FALSE when the file version should be left alone (no spoof
+// for a non-Chromium application, or the Windows 7 choice on a host
+// that is not Chromium, where the real file version is already the
+// right answer).
+//
+// 0065: with no spoof (or the Windows 7 choice) selected, a Chromium
+// process is still told the kernel32/kernelbase file version is
+// Windows 10. Chromium 118 and newer hard-require a Windows 10+
+// operating system and read that requirement from kernel32's FILE
+// VERSION (base/win/windows_version.cc) rather than from the version
+// APIs - the same reason this spoof exists at all. Between 0061 and
+// 0064 the "no spoof" choice reported the genuinely real file version
+// everywhere, which made every Chromium 118+ browser fail to start
+// under a "no spoof" configuration that had worked for years -
+// because before 0061 this spoof always reported Windows 10 to
+// Chromium no matter what the GUI said. In this configuration the
+// version APIs keep reporting the real Windows 7; only the file
+// version is adjusted, and only for Chromium (the same
+// KEXDATA_FLAG_CHROMIUM gate the spoof used before 0061, and the same
+// DisableAppSpecific opt-out), so no other application sees a
+// fabricated version. Users who pick an explicit spoof
+// (Win8/8.1/10/11) keep the 0061 behavior: the file version follows
+// the GUI choice.
 //
 
 STATIC BOOLEAN KxMiGetSpoofedFileVersion(
@@ -55,6 +85,13 @@ STATIC BOOLEAN KxMiGetSpoofedFileVersion(
 	switch (KexData->IfeoParameters.WinVerSpoof) {
 	case WinVerSpoofNone:
 	case WinVerSpoofWin7:
+		if (!(KexData->IfeoParameters.DisableAppSpecific) &&
+			(KexData->Flags & KEXDATA_FLAG_CHROMIUM)) {
+			*FileVersionMS = KEX_SPOOF_WIN10_FILEVERSION_MS;
+			*FileVersionLS = KEX_SPOOF_WIN10_FILEVERSION_LS;
+			return TRUE;
+		}
+
 		return FALSE;
 	case WinVerSpoofWin8:
 		*FileVersionMS = KEX_SPOOF_WIN8_FILEVERSION_MS;

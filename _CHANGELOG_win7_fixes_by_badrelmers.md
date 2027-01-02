@@ -4187,3 +4187,65 @@ KexConPTY/KexConPTY.vcxproj (/merge:.CRT=.rdata x4), changelog (this
 entry). vautogen not touched (it now auto-increments in the build).
 
 by badrelmers
+
+## 0065 - "no spoof" runs Chromium 118+ again: the kernel32 file version reports Windows 10 to Chromium when no spoof is selected (vautogen auto-increments - no manual bump)
+
+**The regression:** after updating to the 0061+ build, Chrome and
+Chromium stopped starting under the "no spoof" configuration that had
+always worked before ("i always choosed no spoof and chrome worked
+fine, now chrome and chromium fail to start, why it broke ? what
+changed ?").
+
+**What changed:** the kernel32/kernelbase file version spoof. Before
+0061 it ALWAYS reported Windows 10 to a Chromium process, no matter
+what the GUI's version spoof said - so a "no spoof" configuration
+still handed Chromium a Windows 10 file version, and Chromium 118+
+(which reads its hard-required "Windows 10 or later" from kernel32's
+FILE VERSION, base/win/windows_version.cc, not from the version APIs)
+started happily. 0061 made the file version follow the GUI choice,
+which is the correct behavior for every spoof the user can pick - but
+for the "no spoof" choice it meant the genuinely real 6.1.7601 file
+version, and Chromium 118+ refuses to run on that. Nothing else in
+0059-0064 affects the "no spoof" path (the 0063 UBR hook is inert
+unless the strong-registry bit is set AND a Win10/Win11 spoof is
+picked; the spoof-path crash below is older than all of these
+patches).
+
+**The fix:** `KxMiGetSpoofedFileVersion` now returns the Windows 10
+file version (10.0.19045.2965, the same KEX_SPOOF_WIN10_* numbers
+every other surface uses) for the `WinVerSpoofNone` and
+`WinVerSpoofWin7` choices when the process is Chromium
+(`KEXDATA_FLAG_CHROMIUM`, the same gate the spoof used before 0061,
+with the same `DisableAppSpecific` opt-out). Every other application
+keeps seeing the real file version when no spoof is selected, and an
+explicitly picked spoof (Win8/8.1/10/11) keeps following the GUI as
+in 0061 - only the "no spoof + Chromium" combination is adjusted, and
+it restores exactly the configuration that ran Chrome 159 and
+Chromium 161 in the December logs (version APIs say the real Windows
+7, kernel32's file version says Windows 10).
+
+**Still broken - the API-level spoof crash (not fixed by this
+patch):** selecting any API-level version spoof (Win8 through Win11)
+still crashes Chrome 159 during startup, at `chrome.dll+0x16A2D7F`
+reading the garbage pointer 0x12D82 - the same instruction and the
+same value in every captured run (l6 build 2422 pre-0058, l7, and the
+new windbg round), so it is pre-existing and not from this series.
+The 2027-01-02 windbg round pinned it much further: the faulting
+function installs a 56-byte allocator-dispatcher observer
+(`kAllocationEtwTracing`-adjacent) into a slot read from
+`*(parent+0x2C)` where parent is a heap object hanging off the
+ChromeMainDelegate/ContentMain startup path; the slot holds a
+deterministic non-pointer value (0x12D82) because whatever should
+have initialized it never ran under the spoofed-PEB environment. The
+version surfaces are all consistent in the crashing runs (PEB, kernel32
+file version, and - in l7 - even the UBR and SharedUserData), so the
+missing initialization depends on something else the spoofed
+environment changed. Pinning it needs one more windbg run with a
+full-memory dump at the crash (see the reply for the ready-made
+command).
+
+**Files changed:** 01-Extended DLLs/KxMi/verspoof.c
+(KxMiGetSpoofedFileVersion Chromium case + comments), changelog (this
+entry). vautogen not touched.
+
+by badrelmers
