@@ -58,11 +58,11 @@ del /q KexSetup_Release.exe KexSetup_Debug.exe 2>nul
 rem ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆
 rem manual: manually choose the method
 
-REM call :for_VS2010_vcvarsall_met1_msbuild
+rem call :for_VS2010_vcvarsall_met1_msbuild
 rem call :for_VS2010_vcvarsall_met2_devenv
-REM call :for_sdk71_SetEnv
-REM pause
-REM exit /b
+rem call :for_sdk71_SetEnv
+rem pause
+rem exit /b
 
 rem ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆
 rem auto: automatically choose the method

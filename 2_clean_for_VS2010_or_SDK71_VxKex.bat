@@ -3,7 +3,8 @@ SETLOCAL
 CD /D %~dp0
 
 rem ▆▆▆▆vars▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆
-set "sln_file=VxKex.sln"
+set "sln_dir=%CD%"
+set "sln_file=%sln_dir%\VxKex.sln"
 
 rem only one of this is needed
 set "VS2010_PATH=%SystemDrive%\Program Files (x86)\Microsoft Visual Studio 10.0\VC\vcvarsall.bat"
@@ -97,13 +98,13 @@ echo for_VS2010_vcvarsall_met2_devenv
 
 call "%VS2010_PATH%" x86
 
-devenv src\*.sln /Clean "Debug|Win32"
-devenv src\*.sln /Clean "Release|Win32"
+devenv "%sln_dir%"\*.sln /Clean "Debug|Win32"
+devenv "%sln_dir%"\*.sln /Clean "Release|Win32"
 
 call "%VS2010_PATH%" x86_amd64
 
-devenv src\*.sln /Clean "Debug|x64"
-devenv src\*.sln /Clean "Release|x64"
+devenv "%sln_dir%"\*.sln /Clean "Debug|x64"
+devenv "%sln_dir%"\*.sln /Clean "Release|x64"
 
 call :common
 exit /b
@@ -136,26 +137,23 @@ exit /b
 rem ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆
 :common
 rem some files are not deleted; lets delete them manually
+pushd "%sln_dir%"
+for /F "delims=" %%f in ('dir /A-D /B /S *.log *.aps *.cache *.sdf *.opensdf *.user *.VC.db *.VC.opendb 2^>nul') do if exist "%%f" echo Deleting file "%%f" && del /A /F /Q "%%f"
 
-REM for /F "delims=" %%f in ('dir /A-D /B /S *.aps *.cache *.sdf *.suo *.user *.VC.db *.VC.opendb 2^>nul') do if exist "%%f" echo Deleting file "%%f" && del /A /F /Q "%%f"
-for /F "delims=" %%f in ('dir /A-D /B /S *.log *.aps *.cache *.sdf   *.user *.VC.db *.VC.opendb 2^>nul') do if exist "%%f" echo Deleting file "%%f" && del /A /F /Q "%%f"
-
-del *.sdf
-del *.opensdf
 rem del /AH *.suo
-del *.user
 rmdir /Q /S ipch
+
 rmdir /Q /S build
 rmdir /Q /S Release
+rmdir /Q /S build_output
 rmdir /Q /S x64
 rmdir /Q /S Debug
-rmdir /Q /S build_output
 rmdir /Q /S "02-Prebuilt Data\KexDir\Globalization\Dictionaries"
+popd
 
 :: remove empty folders
-set "TARGET=%~dp0"
-echo Scanning and removing empty folders in: "%TARGET%"
-for /f "delims=" %%d in ('dir "%TARGET%" /ad /b /s ^| sort /r') do (
+echo Scanning and removing empty folders in: "%sln_dir%"
+for /f "delims=" %%d in ('dir "%sln_dir%" /ad /b /s ^| sort /r') do (
     rd "%%d" 2>nul && echo Removed: "%%d"
 )
 
