@@ -243,10 +243,10 @@ HTHEME WINAPI OpenThemeDataEx(
 // it does - and PinSystemLibrary("uxtheme.dll") is redirected to kxuser
 // (module.c sets the rewrite flag, see the 0057 comment above), so the
 // ordinal lookups ran against KXUSER's export table. kxuser's ordinals
-// are auto-assigned in declaration order (the def file first, then the
-// uxtheme and user32 forwarder lists), which has nothing in common with
-// uxtheme's real ordinal space - so Chromium's ordinals 133 and 135
-// landed on two arbitrary USER32 FORWARDERS (a crash dump shows
+// are auto-assigned in declaration order (the def file entries first,
+// then the uxtheme and user32 forwarder pragmas), which has nothing in
+// common with uxtheme's real ordinal space - so Chromium's ordinals 133
+// and 135 landed on two arbitrary USER32 FORWARDERS (a crash dump shows
 // AllowDarkModeForWindow resolving to user32!CallWindowProcW and
 // SetPreferredAppMode to user32!CascadeChildWindows).
 //
@@ -262,19 +262,28 @@ HTHEME WINAPI OpenThemeDataEx(
 // reading 0x12D82 (the relative-displacement bytes of an unrelated CALL
 // instruction) in every captured spoof crash.
 //
-// The fix: implement the family here and pin the exports to the REAL
-// uxtheme ordinals in kxuser.def, so an ordinal lookup gets a function
-// with the correct calling convention. Windows 7 has no immersive dark
-// mode, so the semantics are benign defaults: no policy to refresh, apps
-// do not use dark mode, and every "allow dark mode" request succeeds
-// harmlessly (Chromium only uses these as hints).
+// The fix has two halves. This file implements the family and exports it
+// BY NAME through kxuser.def. The ordinal lookups are translated to
+// those names in KxBase's Ext_GetProcAddress (see KxBase/module.c) - the
+// chokepoint every application GetProcAddress already flows through.
+// Ordinal pins in the def file were tried first and CANNOT work: the
+// ~2350 forwarder pragmas occupy a contiguous auto-assigned ordinal
+// range covering 104-135, and a pinned ordinal inside that range is a
+// duplicate (LNK1121). The name probe in Ext_GetProcAddress doubles as
+// the module identity check - only kxuser exports these names (the real
+// uxtheme.dll exposes the family by ordinal only), so lookups against
+// any other module fall through to the plain ordinal query unchanged.
+//
+// Windows 7 has no immersive dark mode, so the semantics are benign
+// defaults: no policy to refresh, apps do not use dark mode, and every
+// "allow dark mode" request succeeds harmlessly (Chromium only uses
+// these as hints).
 //
 // AllowDarkModeForApp (also ordinal 135 on RS5 builds, before 19H1
-// renamed it SetPreferredAppMode) is deliberately not exported: a def
-// file cannot bind two names to one ordinal, and no VxKex configuration
-// can report an RS5-but-not-19H1 version (the Win10 spoof is 19045, the
-// Win11 spoof 22000 - both 19H1+), so Chromium always takes the
-// SetPreferredAppMode path.
+// renamed it SetPreferredAppMode) is deliberately not exported: no
+// VxKex configuration can report an RS5-but-not-19H1 version (the Win10
+// spoof is 19045, the Win11 spoof 22000 - both 19H1+), so Chromium
+// always takes the SetPreferredAppMode path.
 //
 
 STATIC ULONG KxUserPreferredAppMode;

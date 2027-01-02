@@ -4250,7 +4250,7 @@ entry). vautogen not touched.
 
 by badrelmers
 
-## 0066 - the version-spoof crash of Chrome 118+ fixed: the uxtheme dark-mode family served by kxuser at the real ordinals (vautogen auto-increments - no manual bump)
+## 0066 - the version-spoof crash of Chrome 118+ fixed: the uxtheme dark-mode family served by kxuser, with the ordinal lookups translated in Ext_GetProcAddress (vautogen auto-increments - no manual bump)
 
 **The bug (solved at last):** with any API-level version spoof (Win8
 through Win11) active, Chrome/Chromium 118+ crashed during startup at
@@ -4273,9 +4273,9 @@ windbg full-dump rounds), so it was pre-existing, older than the whole
    loads too), so the ordinal lookups ran against kxuser's export
    table.
 3. kxuser's ordinals are auto-assigned in declaration order (def
-   entries, then the uxtheme and user32 forwarder lists) - a space with
-   nothing in common with uxtheme's real ordinals. The queries landed
-   on two arbitrary USER32 FORWARDERS: the dump shows
+   entries, then the uxtheme and user32 forwarder pragmas) - a space
+   with nothing in common with uxtheme's real ordinals. The queries
+   landed on two arbitrary USER32 FORWARDERS: the dump shows
    AllowDarkModeForWindow resolving to `user32!CallWindowProcW` and
    SetPreferredAppMode to `user32!CascadeChildWindows`.
 4. Chromium then called `SetPreferredAppMode(kAllowDark=1)` - one
@@ -4290,39 +4290,58 @@ windbg full-dump rounds), so it was pre-existing, older than the whole
    `0x12D82`, the relative-displacement bytes of an unrelated CALL
    instruction - the deterministic C0000005.
 
-**The fix:** kxuser now implements the dark-mode family and exports it
-at the REAL uxtheme ordinals (`RefreshImmersiveColorPolicyState @104`,
-`ShouldAppsUseDarkMode @132`, `AllowDarkModeForWindow @133`,
-`SetPreferredAppMode @135` in kxuser.def - ordinal pins, the same
-technique `GetProcessUIContextInformation @2521` already uses). An
-ordinal lookup now gets a correctly-conventioned function; the answers
-are benign defaults for a system with no immersive dark mode (nothing
-to refresh, no dark mode, "allow" requests acknowledged). Ordinals are
-pinned explicitly, so the fix holds no matter how the linker orders
-the auto-assigned exports.
+**The fix (second attempt - see below for why the first one did not
+link):** kxuser implements the family (RefreshImmersiveColorPolicyState,
+ShouldAppsUseDarkMode, AllowDarkModeForWindow, SetPreferredAppMode in
+uxtheme.c) and exports it **by name** through kxuser.def. The four
+ordinal lookups are translated to those names in KxBase's
+`Ext_GetProcAddress` (KxBase/module.c) - the chokepoint every
+application `GetProcAddress` already flows through. The name probe
+doubles as the module identity check: only kxuser exports these names
+(the real uxtheme.dll exposes the family by ordinal only), so an
+ordinal query against any other module falls through to the plain
+ordinal lookup unchanged. The answers are benign defaults for a system
+with no immersive dark mode (nothing to refresh, no dark mode, "allow"
+requests acknowledged; Chromium only uses these as hints).
+
+**Why not ordinal pins (the LNK1121 the first attempt died on):** the
+first version of this patch pinned the four exports in kxuser.def at
+the real uxtheme ordinals (@104/@132/@133/@135) - and the link failed
+with `LNK1121: duplicate ordinal number '104'`. The ~2350 forwarder
+pragmas (forwards.c + uxtheme.c) occupy a CONTIGUOUS auto-assigned
+ordinal range that starts right after the def's auto entries and
+blindly covers 104-135 (in the crashing build that range even put
+CallWindowProcW at 133 and CascadeChildWindows at 135 - exactly
+where Chromium's ordinals landed). A def-file pin inside that range is
+always a duplicate; the linker's auto-assignment cannot be pushed out
+of the way without pinning thousands of forwarders. Hence the
+Ext_GetProcAddress translation, which does not depend on the linker's
+ordinal assignment at all.
 
 Note: `AllowDarkModeForApp` (also ordinal 135 on pre-19H1 builds) is
-deliberately not exported - a def file cannot bind two names to one
-ordinal, and no spoofable VxKex version is RS5-but-not-19H1 (the Win10
-spoof is 19045, Win11 22000), so Chromium always takes the
-SetPreferredAppMode path.
+deliberately not exported - no spoofable VxKex version is
+RS5-but-not-19H1 (the Win10 spoof is 19045, Win11 22000), so Chromium
+always takes the SetPreferredAppMode path.
 
 Residual hazard (documented, not fixed here): kxuser's ~2300
-auto-assigned forwarder ordinals are still an arbitrary space, so any
-OTHER ordinal-based lookup against a redirected DLL can hit an
-unrelated function. Pinning the forwarder block at a high ordinal base
-(so unknown ordinals fail cleanly with NULL) is a possible follow-up;
-nothing in the Chromium/Electron ecosystem needs it today beyond the
-family fixed here.
+auto-assigned forwarder ordinals are still an arbitrary space, so an
+ordinal-based lookup against a redirected DLL that is NOT one of the
+four translated uxtheme ordinals can still hit an unrelated function
+(static-import-by-ordinal binding walks the same table). Nothing in
+the Chromium/Electron ecosystem does this beyond the family fixed
+here.
 
 **Verification after building:** `dumpbin /exports kxuser.dll` must
-list the four names at ordinals 104/132/133/135; then start Chrome
-159 with the Win10 spoof selected - it should run.
+list the four NAMES; then start Chrome 159 with the Win10 spoof
+selected - it should run, and the vxl log shows one "Translated the
+uxtheme ordinal" event per resolved dark-mode function.
 
 **Files changed:** 01-Extended DLLs/KxUser/uxtheme.c (the dark-mode
-family + the crash story in the comments), 01-Extended DLLs/KxUser/
-kxuser.def (four pinned-ordinal exports), 00-Documentation/Application
-Compatibility List.docx (the Chrome/Chromium entries: the spoof works
-again), changelog (this entry). vautogen not touched.
+family + the crash story), 01-Extended DLLs/KxUser/kxuser.def (four
+name-only exports), 01-Extended DLLs/KxBase/module.c
+(Ext_GetProcAddress ordinal translation + revision note),
+00-Documentation/Application Compatibility List.docx (the
+Chrome/Chromium entries: the spoof works again), changelog (this
+entry). vautogen not touched.
 
 by badrelmers

@@ -32,6 +32,14 @@
 //                                         from KxBase which clears the flag.
 //     vxiiduu              02-May-2026    Move Ext_GetProcAddress to here.
 //                                         Hide VirtualAlloc2 from apps by default.
+//     badrelmers           02-Jan-2027    0066: Ext_GetProcAddress translates
+//                                         the four uxtheme dark-mode ordinals
+//                                         (104/132/133/135) into the named
+//                                         KxUser exports - the fix for the
+//                                         Chrome version-spoof crash (the
+//                                         ordinals used to hit arbitrary
+//                                         user32 forwarders with mismatched
+//                                         calling conventions).
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -130,6 +138,46 @@ KXBASEAPI HMODULE WINAPI Ext_LoadLibraryExW(
 	return LoadLibraryExW(FileName, FileHandle, Flags);
 }
 
+//
+// 0066: The uxtheme dark-mode family is exposed by Windows by ORDINAL
+// only (104 RefreshImmersiveColorPolicyState, 132 ShouldAppsUseDarkMode,
+// 133 AllowDarkModeForWindow, 135 SetPreferredAppMode), and Chromium 118+
+// and Electron resolve it exactly that way (base/win/dark_mode_support.cc
+// - the well-known win32-darkmode technique). Under VxKex, uxtheme.dll
+// resolves to kxuser, whose ordinal space is auto-assigned and unrelated
+// to uxtheme's, so an untranslated ordinal lookup returns an arbitrary
+// USER32 FORWARDER with a different calling convention - the Chrome 159
+// "version spoof" crash: Chromium called user32!CascadeChildWindows as
+// SetPreferredAppMode, the extra RET 4 left the stack unbalanced, and
+// startup died at chrome.dll+0x16A2D7F reading 0x12D82 in every spoofed
+// run. (The version gate in Chromium's resolver - Win10 1809+ - is why
+// "no spoof" never crashed.)
+//
+// kxuser implements the family and exports it BY NAME (uxtheme.c and
+// kxuser.def); this table translates the ordinal to that name. The name
+// probe is also the module identity check: only kxuser exports these
+// names (the real uxtheme.dll has them by ordinal only, and nothing else
+// exports them at all), so an ordinal query against any other module
+// falls through to the plain ordinal lookup unchanged.
+//
+// Ordinal pins in kxuser.def cannot be used instead: the ~2350
+// user32/uxtheme forwarder pragmas occupy a contiguous auto-assigned
+// ordinal range covering 104-135, and a pinned ordinal inside that range
+// is a duplicate (LNK1121).
+//
+
+typedef struct _KXBASE_UXTHEME_ORDINAL_EXPORT {
+	WORD	Ordinal;
+	PCSTR	ExportName;
+} KXBASE_UXTHEME_ORDINAL_EXPORT, *PKXBASE_UXTHEME_ORDINAL_EXPORT;
+
+STATIC CONST KXBASE_UXTHEME_ORDINAL_EXPORT UxThemeOrdinalExports[] = {
+	{ 104,	"RefreshImmersiveColorPolicyState" },
+	{ 132,	"ShouldAppsUseDarkMode" },
+	{ 133,	"AllowDarkModeForWindow" },
+	{ 135,	"SetPreferredAppMode" },
+};
+
 // Note: A stubbed or extended GetProcAddress is required for Themida to function.
 // Do not remove this.
 KXBASEAPI FARPROC WINAPI Ext_GetProcAddress(
@@ -150,6 +198,43 @@ KXBASEAPI FARPROC WINAPI Ext_GetProcAddress(
 
 		KexLogInformationEvent(L"VirtualAlloc2 hidden from application");
 		return NULL;
+	}
+
+	//
+	// 0066: translate the uxtheme dark-mode ordinals to the named kxuser
+	// exports. Only these four ordinals are examined; every other ordinal
+	// (and every name) lookup is untouched.
+	//
+
+	if ((ULONG_PTR) ProcedureName <= 0xFFFF) {
+		ULONG Index;
+
+		for (Index = 0; Index < ARRAYSIZE(UxThemeOrdinalExports); ++Index) {
+			if ((ULONG_PTR) ProcedureName ==
+				(ULONG_PTR) UxThemeOrdinalExports[Index].Ordinal) {
+
+				FARPROC ProcedureAddress;
+
+				ProcedureAddress = GetProcAddress(
+					ModuleHandle,
+					UxThemeOrdinalExports[Index].ExportName);
+
+				if (ProcedureAddress != NULL) {
+					KexLogInformationEvent(
+						L"Translated the uxtheme ordinal %lu into the named "
+						L"export \"%hs\" of the module (the uxtheme dark-mode "
+						L"family is ordinal-only in Windows; KxUser, which "
+						L"uxtheme.dll resolves to under VxKex, exports it "
+						L"by name).",
+						(ULONG) (ULONG_PTR) ProcedureName,
+						UxThemeOrdinalExports[Index].ExportName);
+
+					return ProcedureAddress;
+				}
+
+				break;
+			}
+		}
 	}
 
 	return GetProcAddress(ModuleHandle, ProcedureName);

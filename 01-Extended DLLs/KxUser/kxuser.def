@@ -154,18 +154,19 @@ EXPORTS
         OpenThemeData
         OpenThemeDataEx
 
-        ;; uxtheme.c - the dark-mode family. These ordinals are PINNED to
-        ;; the ones the real uxtheme.dll uses, because Chromium 118+
-        ;; (base/win/dark_mode_support.cc) and Electron applications
-        ;; resolve them BY ORDINAL (and only when the OS version reports
-        ;; Windows 10 1809+ - under VxKex, only with the version spoof
-        ;; active). An unpinned export lands at an arbitrary auto-assigned
-        ;; ordinal, the ordinal lookup then returns an unrelated function
-        ;; with a different calling convention, and the caller's stack is
-        ;; corrupted - that was the 0066 Chrome-spoof crash. RefreshImmer-
-        ;; siveColorPolicyState (104) is pinned for the same reason.
+        ;; uxtheme.c - the dark-mode family (Windows 10 1809+). Windows
+        ;; exposes these by ORDINAL only (104 RefreshImmersiveColorPolicy-
+        ;; State, 132 ShouldAppsUseDarkMode, 133 AllowDarkModeForWindow,
+        ;; 135 SetPreferredAppMode), and Chromium 118+/Electron resolve
+        ;; them exactly that way. Ordinal pins CANNOT be used here: the
+        ;; ~2350 user32/uxtheme forwarder pragmas occupy a contiguous
+        ;; auto-assigned ordinal range that covers 104-135, and a pinned
+        ;; ordinal inside it is a duplicate (LNK1121 - the first 0066
+        ;; attempt died exactly there). The family is exported by NAME
+        ;; instead, and KxBase's Ext_GetProcAddress translates the four
+        ;; ordinals into these names (see KxBase/module.c).
 
-        RefreshImmersiveColorPolicyState            = Ext_RefreshImmersiveColorPolicyState @104
-        ShouldAppsUseDarkMode                       = Ext_ShouldAppsUseDarkMode @132
-        AllowDarkModeForWindow                      = Ext_AllowDarkModeForWindow @133
-        SetPreferredAppMode                         = Ext_SetPreferredAppMode @135
+        RefreshImmersiveColorPolicyState            = Ext_RefreshImmersiveColorPolicyState
+        ShouldAppsUseDarkMode                       = Ext_ShouldAppsUseDarkMode
+        AllowDarkModeForWindow                      = Ext_AllowDarkModeForWindow
+        SetPreferredAppMode                         = Ext_SetPreferredAppMode
