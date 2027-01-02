@@ -56,6 +56,79 @@ rem delete old setup exes left in the root, so they are always packed again
 del /q KexSetup_Release.exe KexSetup_Debug.exe 2>nul
 
 rem ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆
+rem vautogen.exe opens "00-Common Headers\vautogen.h" with FILE_ALL_ACCESS,
+rem not just ordinary write access. NTFS Modify permission does not include
+rem every right requested by FILE_ALL_ACCESS, so vautogen can fail to open
+rem the header even though it is readable and the directory is writable.
+rem This can happen after copying the repository because the destination
+rem folder may have different NTFS permissions from the original folder.
+rem Grant this build user Full Control on the directory. OI/CI makes the
+rem permission inherit to files/subdirectories, including vautogen.h if Git
+rem replaces or recreates it.
+
+rem i get compile errors when i copy paste the folder:
+    rem EXEC : error : vautogen failed with errorlevel 1 [F:\_bin\_src\VxKex\VxKex222\KexSetup\KexSetup.vcxproj]
+    rem   1 = could not OPEN ..\..\00-Common Headers\vautogen.h
+    rem       most likely: read-only attribute, or the file is locked
+    rem       by an editor / antivirus at this moment
+    rem   2 = could not WRITE the header file
+    rem   vautogen.ini was already incremented, but vautogen.h was NOT regenerated.
+    rem
+    rem D:\Program Files (x86)\MSBuild\Microsoft.Cpp\v4.0\Microsoft.CppCommon.targets(183,5): error MSB3073: The command ""F:\_bin\_src\VxKex\VxKex222\\01-Development Utilities\7zSfx\makesfx.bat" /Debug\r [F:\_bin\_src\VxKex\VxKex222\KexSetup\KexSetup.vcxproj]
+    rem D:\Program Files (x86)\MSBuild\Microsoft.Cpp\v4.0\Microsoft.CppCommon.targets(183,5): error MSB3073: :VCEnd" exited with code 1. [F:\_bin\_src\VxKex\VxKex222\KexSetup\KexSetup.vcxproj]
+
+rem claude ai found the reason:
+    rem The likely cause is NTFS permissions, not a read-only flag or a lock. I disassembled `vautogen.exe`, and it opens the header like this:
+    rem ```c
+    rem CreateFileW(L"..\\..\\00-Common Headers\\vautogen.h",
+    rem             FILE_ALL_ACCESS,   // 0x1F01FF
+    rem             FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    rem // INVALID_HANDLE_VALUE -> ExitProcess(1)
+    rem ```
+    rem
+    rem `FILE_ALL_ACCESS` needs **Full control**, although the tool only has to write. A data drive like `F:` usually gives `Authenticated Users` only **Modify**. Full control goes to `Administrators`, which doesn't count in your non-elevated process under UAC. `vautogen.ini` still gets updated because that only needs write access.
+    rem
+    rem Check it from the repo root:
+    rem ```bat
+    rem attrib "00-Common Headers\vautogen.h"
+    rem icacls "00-Common Headers\vautogen.h"
+    rem ```
+    rem If your account only gets `(M)` through `Authenticated Users` or `Users`, that's it. Grant yourself Full control on that one folder, so it also survives git replacing the file:
+    rem ```bat
+    rem icacls "00-Common Headers" /grant "%USERNAME%:(OI)(CI)F"
+    rem ```
+    rem If you'd rather fix it in the repo for any clone, I can patch the access mask in `vautogen.exe` to `GENERIC_WRITE`, a 4-byte change.
+    
+rem TODO: fix vautogen.exe directly
+
+rem every time i copy paste the folder and i compile i get this permition, my username is not granted:
+rem > icacls "00-Common Headers\vautogen.h"
+rem 00-Common Headers\vautogen.h BUILTIN\Administrators:(I)(F)
+rem                              NT AUTHORITY\SYSTEM:(I)(F)
+rem                              NT AUTHORITY\Authenticated Users:(I)(M)
+rem                              BUILTIN\Users:(I)(RX)
+rem                              
+rem > icacls "00-Common Headers" /grant "%USERNAME%:(OI)(CI)F"
+rem now after adding my username it compiles fine
+rem > icacls "00-Common Headers\vautogen.h"
+rem 00-Common Headers\vautogen.h badr-PC\badr:(I)(F)
+rem                              BUILTIN\Administrators:(I)(F)
+rem                              NT AUTHORITY\SYSTEM:(I)(F)
+rem                              NT AUTHORITY\Authenticated Users:(I)(M)
+rem                              BUILTIN\Users:(I)(RX)
+                             
+                             
+icacls "00-Common Headers" /grant "%USERNAME%:(OI)(CI)F" >nul
+if errorlevel 1 (
+    echo.
+    echo ERROR: Could not grant Full Control on "00-Common Headers".
+    echo Run this build script from an elevated Command Prompt to allow the ACL change.
+    echo The build has been stopped because vautogen may otherwise fail.
+    pause
+    exit /b 1
+)
+
+rem ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆
 rem manual: manually choose the method
 
 rem call :for_VS2010_vcvarsall_met1_msbuild
