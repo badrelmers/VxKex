@@ -153,3 +153,19 @@ EXPORTS
         OpenThemeDataForDpi
         OpenThemeData
         OpenThemeDataEx
+
+        ;; uxtheme.c - the dark-mode family. These ordinals are PINNED to
+        ;; the ones the real uxtheme.dll uses, because Chromium 118+
+        ;; (base/win/dark_mode_support.cc) and Electron applications
+        ;; resolve them BY ORDINAL (and only when the OS version reports
+        ;; Windows 10 1809+ - under VxKex, only with the version spoof
+        ;; active). An unpinned export lands at an arbitrary auto-assigned
+        ;; ordinal, the ordinal lookup then returns an unrelated function
+        ;; with a different calling convention, and the caller's stack is
+        ;; corrupted - that was the 0066 Chrome-spoof crash. RefreshImmer-
+        ;; siveColorPolicyState (104) is pinned for the same reason.
+
+        RefreshImmersiveColorPolicyState            = Ext_RefreshImmersiveColorPolicyState @104
+        ShouldAppsUseDarkMode                       = Ext_ShouldAppsUseDarkMode @132
+        AllowDarkModeForWindow                      = Ext_AllowDarkModeForWindow @133
+        SetPreferredAppMode                         = Ext_SetPreferredAppMode @135

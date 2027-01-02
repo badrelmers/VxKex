@@ -4249,3 +4249,80 @@ command).
 entry). vautogen not touched.
 
 by badrelmers
+
+## 0066 - the version-spoof crash of Chrome 118+ fixed: the uxtheme dark-mode family served by kxuser at the real ordinals (vautogen auto-increments - no manual bump)
+
+**The bug (solved at last):** with any API-level version spoof (Win8
+through Win11) active, Chrome/Chromium 118+ crashed during startup at
+`chrome.dll+0x16A2D7F` reading `0x12D82` - the same instruction and the
+same value in every captured run (l6 build 2422, l7, l8, and the two
+windbg full-dump rounds), so it was pre-existing, older than the whole
+0058-0064 series.
+
+**The mechanism (proven from the user's full-memory dump + the Chromium
+159 source + byte-verification against the chrome.dll binary):**
+
+1. Chromium's `base/win/dark_mode_support.cc` resolves uxtheme's
+   dark-mode functions **by ordinal** - `MAKEINTRESOURCE(133)` for
+   AllowDarkModeForWindow and `MAKEINTRESOURCE(135)` for
+   SetPreferredAppMode - but only when the reported OS version is
+   Windows 10 RS5 (1809)+. That is why "no spoof" never crashed: the
+   block does not run.
+2. Under the spoof it does run, and `PinSystemLibrary("uxtheme.dll")`
+   is redirected to **kxuser** (the DLL rewrite applies to dynamic
+   loads too), so the ordinal lookups ran against kxuser's export
+   table.
+3. kxuser's ordinals are auto-assigned in declaration order (def
+   entries, then the uxtheme and user32 forwarder lists) - a space with
+   nothing in common with uxtheme's real ordinals. The queries landed
+   on two arbitrary USER32 FORWARDERS: the dump shows
+   AllowDarkModeForWindow resolving to `user32!CallWindowProcW` and
+   SetPreferredAppMode to `user32!CascadeChildWindows`.
+4. Chromium then called `SetPreferredAppMode(kAllowDark=1)` - one
+   argument, expecting `ret 4`. CascadeChildWindows is the legacy
+   TWO-argument cascade API (HWND, UINT) and returns with `ret 8`,
+   leaving the stack pointer **four bytes too high**.
+5. Every subsequent zero-argument call in that startup function pushed
+   its return address into the local holding the observer-owner object
+   pointer; the last such call left its own return address there. That
+   code address was passed down as the object pointer, and the
+   installation routine dereferenced code bytes as a pointer - reading
+   `0x12D82`, the relative-displacement bytes of an unrelated CALL
+   instruction - the deterministic C0000005.
+
+**The fix:** kxuser now implements the dark-mode family and exports it
+at the REAL uxtheme ordinals (`RefreshImmersiveColorPolicyState @104`,
+`ShouldAppsUseDarkMode @132`, `AllowDarkModeForWindow @133`,
+`SetPreferredAppMode @135` in kxuser.def - ordinal pins, the same
+technique `GetProcessUIContextInformation @2521` already uses). An
+ordinal lookup now gets a correctly-conventioned function; the answers
+are benign defaults for a system with no immersive dark mode (nothing
+to refresh, no dark mode, "allow" requests acknowledged). Ordinals are
+pinned explicitly, so the fix holds no matter how the linker orders
+the auto-assigned exports.
+
+Note: `AllowDarkModeForApp` (also ordinal 135 on pre-19H1 builds) is
+deliberately not exported - a def file cannot bind two names to one
+ordinal, and no spoofable VxKex version is RS5-but-not-19H1 (the Win10
+spoof is 19045, Win11 22000), so Chromium always takes the
+SetPreferredAppMode path.
+
+Residual hazard (documented, not fixed here): kxuser's ~2300
+auto-assigned forwarder ordinals are still an arbitrary space, so any
+OTHER ordinal-based lookup against a redirected DLL can hit an
+unrelated function. Pinning the forwarder block at a high ordinal base
+(so unknown ordinals fail cleanly with NULL) is a possible follow-up;
+nothing in the Chromium/Electron ecosystem needs it today beyond the
+family fixed here.
+
+**Verification after building:** `dumpbin /exports kxuser.dll` must
+list the four names at ordinals 104/132/133/135; then start Chrome
+159 with the Win10 spoof selected - it should run.
+
+**Files changed:** 01-Extended DLLs/KxUser/uxtheme.c (the dark-mode
+family + the crash story in the comments), 01-Extended DLLs/KxUser/
+kxuser.def (four pinned-ordinal exports), 00-Documentation/Application
+Compatibility List.docx (the Chrome/Chromium entries: the spoof works
+again), changelog (this entry). vautogen not touched.
+
+by badrelmers

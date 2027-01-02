@@ -54,6 +54,15 @@
 //                                           explanation (dynamic loads are
 //                                           rewritten in general; kxuser's
 //                                           own kernel32 calls are not).
+//     badrelmers              02-Jan-2027  0066: the uxtheme dark-mode
+//                                           family, implemented and pinned
+//                                           at the real uxtheme ordinals -
+//                                           the fix for the API-spoof crash
+//                                           of Chrome 159 (the ordinal
+//                                           lookup used to land on an
+//                                           arbitrary user32 forwarder
+//                                           with a different calling
+//                                           convention).
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -218,6 +227,112 @@ HTHEME WINAPI OpenThemeDataEx(
 // to kxuser for 32-bit applications too (Chrome x32 dying on its first
 // OpenThemeData resolution was the evidence).
 //
+
+//
+// 0066: The uxtheme dark-mode family (Windows 10 1809+). These exports do
+// not exist by name in any uxtheme.dll - Windows exposes them by ORDINAL
+// only - and that is exactly how Chromium 118 and newer (and every
+// Electron application) resolves them: base/win/dark_mode_support.cc
+// calls GetProcAddress(uxtheme, MAKEINTRESOURCE(133)) for
+// AllowDarkModeForWindow and MAKEINTRESOURCE(135) for SetPreferredAppMode,
+// but only when the reported OS version is Windows 10 RS5 (1809) or newer.
+//
+// That version gate is why the whole family never mattered under VxKex
+// until the version spoof: with the real Windows 7 version reported,
+// Chromium never resolves these ordinals at all. With the spoof active,
+// it does - and PinSystemLibrary("uxtheme.dll") is redirected to kxuser
+// (module.c sets the rewrite flag, see the 0057 comment above), so the
+// ordinal lookups ran against KXUSER's export table. kxuser's ordinals
+// are auto-assigned in declaration order (the def file first, then the
+// uxtheme and user32 forwarder lists), which has nothing in common with
+// uxtheme's real ordinal space - so Chromium's ordinals 133 and 135
+// landed on two arbitrary USER32 FORWARDERS (a crash dump shows
+// AllowDarkModeForWindow resolving to user32!CallWindowProcW and
+// SetPreferredAppMode to user32!CascadeChildWindows).
+//
+// The consequence was the long-standing "version spoof crashes Chrome"
+// bug: Chromium calls SetPreferredAppMode(kAllowDark=1) - one argument -
+// but CascadeChildWindows is the legacy two-argument cascade API
+// (HWND, UINT), so it returned with RET 8 instead of RET 4, leaving the
+// stack pointer four bytes too high. Every later zero-argument call then
+// pushed its return address into a local that held the startup object
+// pointer, the last such call left its own return address in its place,
+// and the observer-installation routine dereferenced code bytes as an
+// object pointer - the deterministic C0000005 at chrome.dll+0x16A2D7F
+// reading 0x12D82 (the relative-displacement bytes of an unrelated CALL
+// instruction) in every captured spoof crash.
+//
+// The fix: implement the family here and pin the exports to the REAL
+// uxtheme ordinals in kxuser.def, so an ordinal lookup gets a function
+// with the correct calling convention. Windows 7 has no immersive dark
+// mode, so the semantics are benign defaults: no policy to refresh, apps
+// do not use dark mode, and every "allow dark mode" request succeeds
+// harmlessly (Chromium only uses these as hints).
+//
+// AllowDarkModeForApp (also ordinal 135 on RS5 builds, before 19H1
+// renamed it SetPreferredAppMode) is deliberately not exported: a def
+// file cannot bind two names to one ordinal, and no VxKex configuration
+// can report an RS5-but-not-19H1 version (the Win10 spoof is 19045, the
+// Win11 spoof 22000 - both 19H1+), so Chromium always takes the
+// SetPreferredAppMode path.
+//
+
+STATIC ULONG KxUserPreferredAppMode;
+
+//
+// RefreshImmersiveColorPolicyState (uxtheme ordinal 104). Nothing to
+// refresh on Windows 7; callers re-read their cached colors afterwards,
+// which keeps working.
+//
+
+VOID WINAPI Ext_RefreshImmersiveColorPolicyState(
+	VOID)
+{
+}
+
+//
+// ShouldAppsUseDarkMode (uxtheme ordinal 132). Windows 7 has no system
+// dark mode, so the answer is no.
+//
+
+BOOL WINAPI Ext_ShouldAppsUseDarkMode(
+	VOID)
+{
+	return FALSE;
+}
+
+//
+// AllowDarkModeForWindow (uxtheme ordinal 133). The request is
+// acknowledged; the window simply never renders dark on Windows 7.
+//
+
+BOOL WINAPI Ext_AllowDarkModeForWindow(
+	IN		HWND	Window,
+	IN		BOOL	Allow)
+{
+	UNREFERENCED_PARAMETER(Window);
+	UNREFERENCED_PARAMETER(Allow);
+
+	return TRUE;
+}
+
+//
+// SetPreferredAppMode (uxtheme ordinal 135). The mode is remembered (and
+// reported as the previous mode, like the real API does); it makes no
+// difference to anything on Windows 7.
+//
+
+ULONG WINAPI Ext_SetPreferredAppMode(
+	IN		ULONG	AppMode)
+{
+	ULONG PreviousMode;
+
+	PreviousMode = KxUserPreferredAppMode;
+	KxUserPreferredAppMode = AppMode;
+
+	return PreviousMode;
+}
+
 
 #pragma comment(linker, "/EXPORT:BeginBufferedAnimation=uxtheme.BeginBufferedAnimation")
 #pragma comment(linker, "/EXPORT:BeginBufferedPaint=uxtheme.BeginBufferedPaint")
